@@ -81,12 +81,13 @@ class HoloPanelsTest {
     @Test
     fun cardShowsDetailsLoadingAndTheOsmLimit() {
         val loading = mutableStateOf(true)
+        val shown = mutableStateOf(details)
         var toggleCount = 0
         val canToggle = mutableStateOf(false)
         compose.setContent {
             AdditiveDisplayTheme {
                 Box(Modifier.size(340.dp, 280.dp).background(Color.Black).testTag("card")) {
-                    InfoCard(details, loading.value, InfoCardActions(canToggleRealSpace = canToggle.value,
+                    InfoCard(shown.value, loading.value, InfoCardActions(canToggleRealSpace = canToggle.value,
                         toggleRealSpace = { toggleCount++ }), AppMode.HOLO, LatLng(35.6800, 139.7660))
                 }
             }
@@ -110,6 +111,8 @@ class HoloPanelsTest {
         compose.onNodeWithText("サンプルタワー").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("TARGET INFO").assertIsDisplayed()
         compose.onNodeWithTag("card").savePreview("holo-card")
+        compose.runOnIdle { shown.value = details.copy(poi = poi.copy(id = "mvt:building:1")) }
+        compose.onNodeWithText("© OpenMapTiles © OpenStreetMap contributors").performScrollTo().assertIsDisplayed()
     }
 
     @Test

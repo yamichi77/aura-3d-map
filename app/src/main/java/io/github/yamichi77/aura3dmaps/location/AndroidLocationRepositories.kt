@@ -64,4 +64,5 @@ private fun Location.toSample() = LocationSample(
     speedMps = speed.takeIf { hasSpeed() },
     bearingDeg = bearing.takeIf { hasBearing() },
     bearingAccuracyDeg = bearingAccuracyDegrees.takeIf { hasBearingAccuracy() },
+    mslAltitudeMeters = if (hasMslAltitude()) mslAltitudeMeters.takeIf(Double::isFinite) else null,
 )

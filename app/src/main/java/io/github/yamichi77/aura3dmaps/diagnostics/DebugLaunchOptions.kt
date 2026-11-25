@@ -17,6 +17,7 @@ internal data class DebugLaunchOptions(
     val holoRotation: Double = 0.0,
     val useVertexColors: Boolean = true,
     val platePitch: PlatePitch = PlatePitch.FLAT,
+    val catchDistance: Float = 40f,
 ) {
     fun tokyoSample() = LocationSample(
         elapsedRealtimeMillis = SystemClock.elapsedRealtime(),
@@ -35,16 +36,17 @@ internal data class DebugLaunchOptions(
             Log.i("Aura3d", "mode=$mode demo=$demo startMode=$start")
             return DebugLaunchOptions(
                 mode,
-                demo == "tokyo",
-                when (start) {
-                    "holo" -> AppMode.HOLO
-                    "ar" -> AppMode.AR
+                demo == "tokyo" || mode == "artest",
+                when {
+                    mode == "artest" || start == "ar" -> AppMode.AR
+                    start == "holo" -> AppMode.HOLO
                     else -> null
                 },
                 intent.getIntExtra("holoRadius", 300).takeIf { it in HoloViewState.RADII } ?: 300,
                 intent.getFloatExtra("holoRotation", 0f).takeIf(Float::isFinite)?.toDouble() ?: 0.0,
                 intent.getBooleanExtra("vertexColors", true),
                 if (intent.getStringExtra("platePitch") == "tilted") PlatePitch.TILTED else PlatePitch.FLAT,
+                if (intent.getFloatExtra("catchDistance", 40f) == 3f) 3f else 40f,
             )
         }
     }

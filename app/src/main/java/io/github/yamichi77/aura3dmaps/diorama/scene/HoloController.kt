@@ -20,6 +20,8 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
     val view = mutableView.asStateFlow()
     private val mutableRealSpace = MutableStateFlow<Map<String, Poi>>(emptyMap())
     val realSpace = mutableRealSpace.asStateFlow()
+    val realSpaceNorthMissing = MutableStateFlow(false)
+    val pendingRealSpacePins = mutableMapOf<String, Long>()
     private val placements = MutableSharedFlow<PinPlaced>(extraBufferCapacity = 1)
     val pinPlaced = placements.asSharedFlow()
 

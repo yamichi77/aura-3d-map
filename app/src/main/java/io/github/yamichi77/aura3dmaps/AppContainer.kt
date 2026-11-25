@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.google.android.gms.location.LocationServices
 import io.github.yamichi77.aura3dmaps.app.AppSettings
+import io.github.yamichi77.aura3dmaps.ar.ArPipeline
+import io.github.yamichi77.aura3dmaps.ar.ElevationModel
+import io.github.yamichi77.aura3dmaps.ar.GroundElevation
 import io.github.yamichi77.aura3dmaps.heading.HeadingEstimator
 import io.github.yamichi77.aura3dmaps.app.DataStatus
 import io.github.yamichi77.aura3dmaps.data.NetworkMonitor
@@ -79,6 +82,10 @@ internal class AppContainer(context: Context) {
             isOnline = ::isOnline, demoDataset = demoDataset,
         )
     }
+    fun arPipeline(demo: Boolean, useDemoFallback: Boolean) = ArPipeline(ElevationModel(GroundElevation { position ->
+        if (useDemoFallback) null else elevationRepository.groundElevation(position, demo)
+    }))
+
     val userPinRepository by lazy { UserPinRepository(context.filesDir) }
     private val importedPins = flow {
         val importer = PinImport(context.getExternalFilesDir(null)) { Log.w("Aura3dPins", it) }

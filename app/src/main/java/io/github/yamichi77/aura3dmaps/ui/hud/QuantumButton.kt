@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 import kotlin.math.sin
 import io.github.yamichi77.aura3dmaps.app.AppMode
@@ -65,6 +66,66 @@ internal fun QuantumButton(label: String, clockwise: Boolean? = null, onClick: (
         }
         if (clockwise == null) Text(label, color = HoloPalette.core,
             fontSize = with(LocalDensity.current) { 9.dp.toSp() }, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+internal enum class HudIcon { COMPASS, FLOOR, RECALL, LOCATION, CONFIRM, CANCEL }
+
+@Composable
+internal fun QuantumLabeledButton(
+    label: String, icon: HudIcon, maxLines: Int = 1, onClick: () -> Unit,
+) {
+    val motion = rememberQuantumButtonMotion()
+    Column(Modifier.hudClick(label) { motion.pinch(onClick) },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        QuantumButtonFace(motion, selected = true, Modifier.size(36.dp)) { radius, stroke, alpha ->
+            drawLabeledIcon(icon, radius * 0.50f, stroke.width, alpha)
+        }
+        Text(label, color = HoloPalette.core, fontSize = 10.sp, lineHeight = 11.sp, maxLines = maxLines,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+private fun DrawScope.drawLabeledIcon(icon: HudIcon, radius: Float, stroke: Float, alpha: Float) {
+    val color = HoloPalette.core
+    fun point(x: Float, y: Float) = center + Offset(x * radius, y * radius)
+    fun line(x: Float, y: Float, toX: Float, toY: Float) {
+        drawLine(color, point(x, y), point(toX, toY), strokeWidth = stroke, alpha = alpha)
+    }
+    when (icon) {
+        HudIcon.COMPASS -> {
+            drawCircle(color, radius, alpha = alpha, style = Stroke(stroke))
+            line(0.35f, -0.65f, -0.35f, 0.65f)
+            line(0.35f, -0.65f, -0.35f, -0.15f)
+        }
+        HudIcon.FLOOR -> {
+            line(-1f, 0.7f, 1f, 0.7f)
+            line(0f, 0.35f, 0f, -0.8f)
+            line(-0.5f, -0.3f, 0f, -0.8f)
+            line(0.5f, -0.3f, 0f, -0.8f)
+        }
+        HudIcon.RECALL -> {
+            line(-1f, -0.7f, -1f, 0.5f)
+            line(-1f, 0.5f, 1f, 0.5f)
+            line(1f, 0.5f, 0.45f, 0f)
+            line(1f, 0.5f, 0.45f, 1f)
+        }
+        HudIcon.LOCATION -> {
+            drawCircle(color, radius * 0.72f, alpha = alpha, style = Stroke(stroke))
+            drawCircle(color, radius * 0.19f, alpha = alpha)
+            line(-1f, 0f, -0.6f, 0f)
+            line(1f, 0f, 0.6f, 0f)
+            line(0f, -1f, 0f, -0.6f)
+            line(0f, 1f, 0f, 0.6f)
+        }
+        HudIcon.CONFIRM -> {
+            line(-0.8f, 0f, -0.2f, 0.65f)
+            line(-0.2f, 0.65f, 0.9f, -0.6f)
+        }
+        HudIcon.CANCEL -> {
+            line(-0.7f, -0.7f, 0.7f, 0.7f)
+            line(0.7f, -0.7f, -0.7f, 0.7f)
+        }
     }
 }
 

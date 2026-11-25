@@ -1,7 +1,9 @@
 package io.github.yamichi77.aura3dmaps.diorama.scene
 
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.viewModelScope
@@ -80,7 +82,7 @@ internal class HoloInteraction(
             Pose(Vector3(0f, 0.02f, 0.47f), Quaternion.fromAxisAngle(Vector3.Right, -40f)), owners) {
             TablePanelDensity(560) {
                 ConsolePanel(consoleView.value, appState.value.data, appState.value.motion == MotionState.WALKING,
-                    ::applyConsoleAction)
+                    ::applyConsoleAction, holo.realSpaceNorthMissing.collectAsState().value)
             }
         }
         withFrameNanos { }
@@ -95,7 +97,7 @@ internal class HoloInteraction(
             holo.view.collect { view ->
                 consoleView.value = view
                 scene.setView(view)
-                app.selectPin(view.selectedPin?.id)
+                if (app.state.value.mode == AppMode.HOLO) app.selectPin(view.selectedPin?.id)
             }
         }
         scope.launch { app.state.collect { appState.value = it } }
@@ -197,6 +199,7 @@ internal class HoloInteraction(
             if (!diagnostic) resolvePlacementName(saved, poi)
             if (acceptsInput()) {
                 scene.queueDrop(poi.id)
+                if (!diagnostic) holo.pendingRealSpacePins[poi.id] = SystemClock.elapsedRealtime()
                 holo.select(null)
             }
         }

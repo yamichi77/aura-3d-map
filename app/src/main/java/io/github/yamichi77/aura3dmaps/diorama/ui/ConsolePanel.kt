@@ -14,7 +14,9 @@ import io.github.yamichi77.aura3dmaps.app.DataStatus
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.diorama.scene.displayCenter
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import io.github.yamichi77.aura3dmaps.ui.hud.HudIcon
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumButton
+import io.github.yamichi77.aura3dmaps.ui.hud.QuantumLabeledButton
 import io.github.yamichi77.aura3dmaps.ui.theme.HoloPalette
 import java.util.Locale
 import kotlin.math.abs
@@ -31,9 +33,16 @@ internal fun ConsolePanel(
     data: DataStatus,
     walking: Boolean,
     onAction: (ConsoleAction) -> Unit,
+    realSpaceNorthMissing: Boolean = false,
 ) {
     Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ConsoleAction.entries.forEach { action -> QuantumButton(action.label, action.clockwise) { onAction(action) } }
+        ConsoleAction.entries.forEach { action ->
+            when (action) {
+                ConsoleAction.CURRENT_LOCATION -> QuantumLabeledButton(action.label, HudIcon.LOCATION) { onAction(action) }
+                ConsoleAction.RECALL -> QuantumLabeledButton(action.label, HudIcon.RECALL) { onAction(action) }
+                else -> QuantumButton(action.label, action.clockwise) { onAction(action) }
+            }
+        }
         Column(Modifier.padding(start = 8.dp)) {
             if (view != null) {
                 val scale = (view.radiusMeters / view.geometryView().tableRadius).roundToInt()
@@ -52,6 +61,8 @@ internal fun ConsolePanel(
                 "NO FIX".takeIf { view?.noFix == true },
             )
             if (status.isNotEmpty()) Text(status.joinToString(" ・ "), color = HoloPalette.amber,
+                fontSize = 12.sp, lineHeight = 12.sp)
+            if (realSpaceNorthMissing) Text("実空間ピン: 方位未設定", color = HoloPalette.amber,
                 fontSize = 12.sp, lineHeight = 12.sp)
         }
     }

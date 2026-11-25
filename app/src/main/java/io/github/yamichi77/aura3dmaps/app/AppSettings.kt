@@ -21,6 +21,9 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("notice_shown", false)
         set(value) = prefs.edit().putBoolean("notice_shown", value).apply()
 
+    val hasVpsConsentAnswer: Boolean
+        get() = prefs.contains("vps_consent")
+
     var vpsConsent: Boolean
         get() = prefs.getBoolean("vps_consent", false)
         set(value) = prefs.edit().putBoolean("vps_consent", value).apply()

@@ -66,6 +66,37 @@ class ModeDockTest {
     }
 
     @Test
+    fun arControlsShowDemoNorthElevationAndPersistFloorOnlyInAr() {
+        var calibration = 0
+        compose.setContent {
+            val state by controller.state.collectAsStateWithLifecycle()
+            AdditiveDisplayTheme {
+                ModeDock(state, false, {}, controller::setMode,
+                    onCalibration = { calibration++ }, onCycleFloor = controller::cycleFloorOffset)
+            }
+        }
+        compose.onNodeWithTag("方位合わせ").assertDoesNotExist()
+        compose.onNodeWithTag("床 +0m").assertDoesNotExist()
+        compose.onNodeWithTag("ar").performClick()
+        compose.runOnIdle {
+            controller.updateNorth(NorthStatus.Demo)
+            controller.updateElevationStatus("DEM")
+        }
+        compose.onNodeWithText("方位 デモ").assertIsDisplayed()
+        compose.onNodeWithText("高度 DEM").assertIsDisplayed()
+        compose.onNodeWithTag("方位合わせ").performClick()
+        compose.onNodeWithTag("床 +0m").performClick()
+        compose.onNodeWithTag("床 +5m").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, calibration)
+            assertEquals(5, AppSettings(ApplicationProvider.getApplicationContext()).floorOffsetMeters)
+        }
+        compose.onNodeWithTag("holo").performClick()
+        compose.onNodeWithText("高度 DEM").assertDoesNotExist()
+        compose.onNodeWithTag("床 +5m").assertDoesNotExist()
+    }
+
+    @Test
     fun fastMotionOnlyDisplaysItsWarningEvenIfTheModeChanges() {
         showDock(showNotice = true)
         compose.onNodeWithText(SafetyMessage).assertIsDisplayed()

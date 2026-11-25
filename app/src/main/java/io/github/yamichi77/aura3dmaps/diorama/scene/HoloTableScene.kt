@@ -251,6 +251,12 @@ internal class HoloTableScene(
         session.scene.perceptionSpace.transformPoseTo(Pose(it), tableRoot).translation.toVec3()
     }
 
+    fun perceptionPoint(local: Vec3): Vec3? {
+        if (!readyToPlace) return null
+        val tablePose = tableRoot.transformPoseTo(Pose.Identity, session.scene.perceptionSpace)
+        return io.github.yamichi77.aura3dmaps.ar.scene.tableToPerception(tablePose, local.toVector3()).toVec3()
+    }
+
     fun renderedPins(): List<RenderedPin> = content?.pins.orEmpty().mapNotNull { pin ->
         if (!pin.landed) null else RenderedPin(pin.poi, toTable(pin.basePosition), toTable(pin.headPosition + pin.headOffset))
     }.filter { hypot(it.base.x, it.base.z) <= 0.40 }

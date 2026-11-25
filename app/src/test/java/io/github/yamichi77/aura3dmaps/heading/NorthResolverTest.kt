@@ -78,6 +78,7 @@ class NorthResolverTest {
         val tracked = HeadPose(100, HeadTracking.TRACKING, yawDegrees = 30.0)
         val startup = resolver.update(100, tracked, vps = NorthEstimate(98.0, 1.0), demoTokyo = true)
         assertEquals(ResolvedNorth(NorthSource.DEMO, NorthEstimate(30.0, 0.0)), startup)
+        assertEquals(NorthStatus.Demo, resolver.status.value)
         val turned = resolver.update(200, tracked.copy(timeMillis = 200, yawDegrees = -60.0), demoTokyo = true)
         assertEquals(startup, turned)
         assertEquals(90.0, checkNotNull(turned.estimate).bearingForYaw(-60.0), 1e-9)

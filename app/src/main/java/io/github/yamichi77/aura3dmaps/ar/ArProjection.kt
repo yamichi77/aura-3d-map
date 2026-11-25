@@ -14,12 +14,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.tan
 
-internal data class Vec3(val x: Double, val y: Double, val z: Double) {
-    operator fun plus(other: Vec3) = Vec3(x + other.x, y + other.y, z + other.z)
-    operator fun minus(other: Vec3) = Vec3(x - other.x, y - other.y, z - other.z)
-    operator fun times(scale: Double) = Vec3(x * scale, y * scale, z * scale)
-    fun length() = hypot(hypot(x, z), y)
-}
+internal typealias Vec3 = io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 
 internal data class ArFix(
     val location: LatLng,

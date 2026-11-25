@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.app
 
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
+import io.github.yamichi77.aura3dmaps.ar.nextFloorOffset
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloController
 import io.github.yamichi77.aura3dmaps.geo.LatLng
@@ -23,7 +24,9 @@ import kotlinx.coroutines.flow.update
 
 /** Changes are applied on the main thread. */
 class ModeController(private val settings: AppSettings, startMode: AppMode? = null) : ViewModel() {
-    private val mutableState = MutableStateFlow(AppState(mode = startMode ?: settings.lastMode))
+    private val mutableState = MutableStateFlow(
+        AppState(mode = startMode ?: settings.lastMode, floorOffsetMeters = settings.floorOffsetMeters),
+    )
     val state: StateFlow<AppState> = mutableState.asStateFlow()
 
     internal var holoController: HoloController? = null
@@ -77,6 +80,16 @@ class ModeController(private val settings: AppSettings, startMode: AppMode? = nu
 
     fun updateNorth(north: NorthStatus) {
         mutableState.update { it.copy(north = north) }
+    }
+
+    internal fun cycleFloorOffset() {
+        val offset = nextFloorOffset(state.value.floorOffsetMeters)
+        settings.floorOffsetMeters = offset
+        mutableState.update { it.copy(floorOffsetMeters = offset) }
+    }
+
+    internal fun updateElevationStatus(source: String?) {
+        mutableState.update { it.copy(elevationStatus = source) }
     }
 
     fun updateDataStatus(data: DataStatus) {
