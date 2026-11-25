@@ -17,7 +17,7 @@ XREAL AURA（Android XR の有線XRグラス）向けの 3D マップアプリ�
 ## 技術
 
 - Kotlin / Jetpack Compose for XR / Jetpack XR SceneCore（`CustomMesh` / `MeshEntity` / `PanelEntity`）/ ARCore for Jetpack XR、単一モジュール、手動 DI
-- 地図のデータは OpenStreetMap（Overpass API）、地形の高さは国土地理院の標高タイル。Google Maps SDK と有料の 3D タイルは使わない。ほかのデータに変える場合はユーザーに確認する
+- 地図のデータは OpenStreetMap（形状は OpenFreeMap のベクトルタイル、ピンの情報は Overpass API）、地形の高さは国土地理院の標高タイル。Google Maps SDK と有料の 3D タイルは使わない。ほかのデータに変える場合はユーザーに確認する
 - 依存バージョンは `gradle/libs.versions.toml` で固定する。実験的 API には `@OptIn` を明記する
 
 ## 秘密情報と個人情報

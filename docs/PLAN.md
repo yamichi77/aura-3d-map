@@ -121,7 +121,7 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 - テーブルの土台: 外周の明るい円、距離の円、方位の目盛り、北の印、ゆっくり回る外側の破線の輪、回り続けるレーダーの掃引
 - 現在地: GPS の位置がテーブルの範囲にあれば、緑の印と波紋
 - ピン（§5）と名前の札（上位 6 件と選んだピン）
-- データの出典 `© OpenStreetMap contributors` を操作盤に常に出す
+- データの出典 `© OpenMapTiles © OpenStreetMap contributors` を操作盤に常に出す
 
 ### 3.3 操作（すべてつまむ操作）
 
@@ -137,7 +137,7 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 
 ### 3.4 データの読み込み
 
-- 表示する範囲（半径 × 1.3）にかかる z16 のタイルを読む。タイルごとに Overpass に問い合わせ、端末にキャッシュする（§7）
+- 表示する範囲（半径 × 1.3）にかかる z14 のベクトルタイル（OpenFreeMap）を読み、端末にキャッシュする（§7）。テーブルの上のピンは、ベクトルタイルの POI に、取れていれば Overpass の POI の情報を重ねる
 - 読み込み中は外周の輪に読み込み中の動きを出し、操作盤に `DATA LINK…` と出す。読み込み済みの分は先に出す
 - 通信できないときは、キャッシュとデモのデータだけで表示し、操作盤に `OFFLINE` と出す
 
@@ -257,14 +257,15 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 
 | データ | 取り方 | キャッシュ | 出典の表示 |
 |---|---|---|---|
-| 建物・道路・線路・水面・公園 | Overpass API（`out geom`）。z16 のタイルごと | `files/osm/16/x_y.json.gz`、30 日 | `© OpenStreetMap contributors`（ODbL） |
-| 実空間ピンの候補 | Overpass API（名前のある目立つもの、`out center tags`）。z14 のタイルごと | `files/osm/poi/14/x_y.json.gz`、30 日 | 同上 |
+| 建物・道路・線路・水面・公園 | **OpenFreeMap のベクトルタイル**（OpenMapTiles の形式、z14、`https://tiles.openfreemap.org/planet` の TileJSON から URL を得る）。建物の高さは `render_height` | `files/mvt/14/x_y.pbf`、30 日 | `© OpenMapTiles © OpenStreetMap contributors`（ODbL）、OpenFreeMap |
+| 実空間ピンの候補 | Overpass API（名前のある目立つもの、`out center tags`）。z14 のタイルごと。取れないときはベクトルタイルの `poi` 層と建物の高さで代わりにする | `files/osm/poi/14/x_y.json.gz`、30 日 | `© OpenStreetMap contributors` |
 | 遠くから見えるもの | Overpass API（名前のある塔と、高さのタグがある建物・構造物。高さ 150m 以上だけ残す）。z12 のタイルごと（10km の範囲） | `files/osm/far/12/x_y.json.gz`、30 日 | 同上 |
 | 標高 | 国土地理院 `https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png`（z14） | `files/dem/14/x_y.png`、無期限 | `標高: 国土地理院` |
 | 説明 | Wikipedia REST `https://ja.wikipedia.org/api/rest_v1/page/summary/{title}`（OSM の `wikipedia=ja:…` があるときだけ、カードを開いたとき） | メモリと `files/wiki/`、7 日 | `Wikipedia（CC BY-SA）` |
 | 住所 | Android の Geocoder | メモリ | — |
 
-- Overpass は利用規約に沿って控えめに使う: 同時に1件、タイムアウト 25 秒、429/504 は 10 → 30 → 60 秒待って再試行、User-Agent は `aura-3d-maps/<版> (Android XR)`。予備の接続先は設定で持つだけにし、勝手に切り替えない
+- **2026-11-26 の変更**: Overpass は混雑時に応答が遅く（東京駅の z16 の形状で 45 秒、502 もあった）、ジオラマの形状を毎回 Overpass で取るのは実用にならない。形状は CDN で配られる OpenFreeMap のベクトルタイル（中身は同じ OSM。東京駅の z14 で 0.3 秒・約 420KB）に変え、Overpass はピンの情報（Wikipedia・高さのタグ）だけに使う
+- Overpass は利用規約に沿って控えめに使う: 同時に1件、サーバーのタイムアウト 60 秒・読み取り 90 秒、429/502/504 は 10 → 30 → 60 秒待って再試行、User-Agent は `aura-3d-maps/<版> (Android XR)`。予備の接続先は設定で持つだけにし、勝手に切り替えない
 - HTTP は `HttpURLConnection`（依存を増やさない）
 - **デモのデータ**: 東京駅の周辺（公共の場所）の OSM と標高タイルを `assets/demo/` に同梱する（開発時に1回だけ取得）。通信できない室内での確認と受け入れに使う。デモの現在地は東京駅丸の内駅前広場
 - **合成の街**: 単体テストと、デモのデータも無いときのために、乱数の種で決まる街（格子の道路と箱の建物）を作る
@@ -319,6 +320,7 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 |---|---|---|---|
 | T1 | 骨組み: Gradle、マニフェスト、Full Space、モードドック、テーマ、walk-info からの移植の基盤（位置・移動状態・頭の姿勢・HudPlacement・量子ボタン）、データのモデル、デバッグの起動オプション | なし | — |
 | T2 | データ層: Overpass、標高タイル、Wikipedia、住所、POI の分類、キャッシュ、自分のピンの保存と取り込み、デモのデータ | T1 | T3 と並行 |
+| T2b | 地図の形状を OpenFreeMap のベクトルタイルに変える。Overpass を軽く・粘り強く。デモのデータの同梱（2026-11-26 追加） | T2 | T4a と並行 |
 | T3 | ジオラマの形状（純 Kotlin）: 投影、押し出し、線と面、土台、ピン、予算と間引き、せり上がりの輪の分け方、合成の街、`PreviewRenderer` | T1 | T2 と並行 |
 | T4a | ホロテーブルのシーン: SceneCore への受け渡し、置き方、演出、安全、`meshprobe` と `holotest` | T2・T3 | T5 と並行 |
 | T4b | ホロテーブルの操作: 入力の面、ピンを選ぶ、地図を動かす、操作盤、名前の札、情報カード、自分のピンを立てる | T4a | T5 と並行 |
