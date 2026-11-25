@@ -330,6 +330,9 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 | T8 | ランドマークの高さを Wikidata で補う（2026-11-26 追加） | T7 | — |
 | T7 | 受け入れの準備: 実機へのインストールと装着なしでできる自己診断、`device-check.sh`、受け入れの手順書、README | T6 | — |
 
+- 進み具合（2026-11-26）: T1〜T8 をすべて main にマージした（JVM と Robolectric のテスト 148 件が通過、2 件は開発時のデータ取得専用でスキップ）。デバッグ APK のビルドまで確認。AURA は作業中に adb から見えなくなったため、実機のインストールと自己診断は [acceptance.md](acceptance.md) §0 からユーザーが行う
+- 作業中の追加の判断（2026-11-26）: ジオラマの形状を Overpass から OpenFreeMap のベクトルタイルに変えた（§7）。ランドマークの高さを Wikidata で補った（§6.3）。実データの東京で白飛びしたので、縦の倍率と明るさを調整した（T4c、UI.md §3.1）
+
 ---
 
 ## 12. 決定事項と未決事項
@@ -340,6 +343,7 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 - ピンの情報は OSM のタグ、Wikipedia の要約、Geocoder、国土地理院の標高から作る。有料の Places API は使わない
 - パッケージ名は `io.github.yamichi77.aura3dmaps`（aura-walk-info にそろえた）
 - 立ち止まって使う前提。歩行中・高速移動中の扱いは §8 の暫定値
+- ジオラマの形状は OpenFreeMap のベクトルタイル（中身は OSM）、ピンの情報は Overpass、ランドマークの高さは Wikidata（2026-11-26）
 
 未決（受け入れでユーザーに確認）
 1. テーブルの大きさ・高さ・距離、建物の高さの強調、線の太さ（UI.md の初期値）
