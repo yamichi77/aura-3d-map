@@ -59,7 +59,7 @@ internal class HeadPoseSource {
             val yaw = Math.toDegrees(atan2(sinYaw, cosYaw)).takeIf { hypot(sinYaw, cosYaw) > 1e-6 }
             return HeadPose(
                 now, HeadTracking.TRACKING, originX?.let { x - it }, originZ?.let { z - it }, yaw,
-                pose.translation,
+                pose.translation, pose.rotation,
             )
         }
 
@@ -70,7 +70,7 @@ internal class HeadPoseSource {
         }
         while (true) {
             send(sample(device.state.value))
-            delay(100)
+            delay(33)
         }
     }
 }

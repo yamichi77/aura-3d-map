@@ -59,8 +59,8 @@ internal class NorthResolver(private val manual: ManualAlignment) {
             NorthSource.VPS -> NorthStatus.Vps(checkNotNull(next.estimate).uncertaintyDegrees)
             NorthSource.MANUAL -> NorthStatus.Manual
             NorthSource.WALKING -> NorthStatus.Walking(checkNotNull(next.estimate).uncertaintyDegrees)
-            // T1's dock has an exhaustive when over NorthStatus. T6 can add its DEMO label.
-            NorthSource.UNSET, NorthSource.DEMO -> NorthStatus.Unset
+            NorthSource.DEMO -> NorthStatus.Demo
+            NorthSource.UNSET -> NorthStatus.Unset
         }
         return next
     }

@@ -1,0 +1,118 @@
+package io.github.yamichi77.aura3dmaps.ar
+
+import androidx.xr.runtime.math.Vector3
+import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.ar.scene.FlightPath
+import io.github.yamichi77.aura3dmaps.ar.scene.PinFlightKind
+import io.github.yamichi77.aura3dmaps.ar.scene.tableToPerception
+import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.model.PoiSource
+import io.github.yamichi77.aura3dmaps.data.model.UserPin
+import io.github.yamichi77.aura3dmaps.diorama.scene.yawPose
+import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
+import io.github.yamichi77.aura3dmaps.heading.NorthSource
+import io.github.yamichi77.aura3dmaps.location.MotionState
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ArIntegrationTest {
+    private val north = NorthEstimate(359.5, 3.0)
+    private val tower = testPoi("tower", pointAt(500.0, 0.0), PoiCategory.TOWER, ground = 20.0)
+    private val input = ArProjectionInput(tokyoStation, origin, north, NorthSource.MANUAL, listOf(tower),
+        AppMode.AR, null, 0, 12.0, null)
+
+    @Test
+    fun projectsOnlyAfterAccumulatedMovementHeadingOrInputChanges() {
+        assertTrue(input.shouldProject(null))
+        assertFalse(input.copy(position = pointAt(4.95, 0.0), eye = Vec3(1.0, 2.0, 3.0),
+            north = NorthEstimate(0.49, 7.0)).shouldProject(input))
+        assertTrue(input.copy(position = pointAt(5.01, 0.0)).shouldProject(input))
+        assertTrue(input.copy(north = NorthEstimate(0.5, 3.0)).shouldProject(input))
+        assertTrue(input.copy(pins = listOf(tower.copy(name = "renamed"))).shouldProject(input))
+        assertTrue(input.copy(selectedPinId = tower.id).shouldProject(input))
+        assertTrue(input.copy(mode = AppMode.HOLO).shouldProject(input))
+        assertTrue(input.copy(floorOffsetMeters = 5).shouldProject(input))
+        assertTrue(input.copy(northSource = NorthSource.VPS).shouldProject(input))
+    }
+
+    @Test
+    fun pipelineUsesMslAndSelectedPinInDecluttering() = runTest {
+        val overlap = tower.copy(id = "other", importance = 1.0)
+        val pipeline = ArPipeline(ElevationModel(GroundElevation { null }))
+        val result = pipeline.project(input.copy(pins = listOf(tower, overlap), selectedPinId = tower.id))
+        assertEquals(listOf(tower.id), result.pins.visible.map { it.id })
+        assertEquals(listOf(overlap.id), result.pins.dots.map { it.id })
+        assertEquals(ElevationSource.GPS, result.elevations.getValue(tower.id).source)
+        assertEquals(12.0, result.elevations.getValue(tower.id).eyeAltitudeMeters)
+    }
+
+    @Test
+    fun holoFiltersByEnabledFlagAndLimitsOsmWhileArRetainsEveryPin() {
+        val osm = (1..5).map { testPoi("osm:$it", source = PoiSource.OSM) }
+        val imported = (1..2).map { testPoi("import:$it", source = PoiSource.IMPORT) }
+        val users = listOf(UserPin("on", "on", tokyoStation, 0), UserPin("off", "off", tokyoStation, 0,
+            showInRealSpace = false))
+        val catalog = osm + imported + users.map { testPoi("user:${it.id}", source = PoiSource.USER) }
+        val enabled = (osm.take(4) + imported.first()).associateBy { it.id }
+        assertEquals(catalog, realSpacePins(AppMode.AR, catalog, users, enabled))
+        assertEquals(listOf("osm:1", "osm:2", "osm:3", "import:1", "user:on"),
+            realSpacePins(AppMode.HOLO, catalog, users, enabled).map { it.id })
+    }
+
+    @Test
+    fun flightStartsAtTransformedTableHeadAndFinishesOnTime() {
+        val table = yawPose(90.0, Vec3(4.0, 2.0, -3.0))
+        val point = tableToPerception(table, Vector3(0.25f, 0.05f, -0.5f))
+        assertEquals(3.5, point.x.toDouble(), 1e-6)
+        assertEquals(2.05, point.y.toDouble(), 1e-6)
+        assertEquals(-3.25, point.z.toDouble(), 1e-6)
+        val start = Vec3(point.x.toDouble(), point.y.toDouble(), point.z.toDouble())
+        val finish = Vec3(0.0, 0.0, -30.0)
+        val beam = FlightPath(start, finish, PinFlightKind.PLACED)
+        assertEquals(start, beam.sample(-10).position)
+        assertEquals(start + (finish - start) * 0.5, beam.sample(300).position)
+        assertFalse(beam.sample(599).done)
+        assertTrue(beam.sample(600).done)
+        val mode = FlightPath(finish, start, PinFlightKind.MODE, 9.0, 1.0)
+        assertEquals(7.75, mode.sample(225).scale, 1e-9)
+        assertEquals(5.0, mode.sample(450).scale, 1e-9)
+        assertFalse(mode.sample(899).done)
+        assertTrue(mode.sample(900).done)
+        assertEquals(start.z, mode.sample(900).position.z, 1e-9)
+    }
+
+    @Test
+    fun cardTimeoutsAndFloorCycleMatchTheUiContract() {
+        assertFalse(shouldCloseArCard(MotionState.STOPPED, 29_999))
+        assertTrue(shouldCloseArCard(MotionState.STOPPED, 30_000))
+        assertFalse(shouldCloseArCard(MotionState.WALKING, 9_999))
+        assertTrue(shouldCloseArCard(MotionState.WALKING, 10_000))
+        assertTrue(shouldCloseArCard(MotionState.FAST, 0))
+        assertEquals(listOf(0, 5, 10, 20, 50, 0), generateSequence(0, ::nextFloorOffset).take(6).toList())
+    }
+
+    @Test
+    fun calibrationChoosesAimsRotatesConfirmsAndTimesOut() {
+        val flow = CalibrationFlow()
+        val target = CalibrationCandidate(tower, 0.0, 500.0)
+        flow.aim(target)
+        assertEquals(CalibrationState.Closed, flow.state)
+        flow.open()
+        flow.aim(target)
+        assertEquals(CalibrationState.Aiming(target), flow.state)
+        flow.complete(10)
+        flow.tick(2_009)
+        assertEquals(CalibrationState.Complete(10), flow.state)
+        flow.tick(2_010)
+        assertEquals(CalibrationState.Closed, flow.state)
+        flow.open()
+        flow.rotate(north)
+        flow.drag(0.5)
+        assertEquals(329.5, (flow.state as CalibrationState.Rotating).preview.offsetDegrees, 1e-9)
+        flow.cancel()
+        assertEquals(CalibrationState.Closed, flow.state)
+    }
+}

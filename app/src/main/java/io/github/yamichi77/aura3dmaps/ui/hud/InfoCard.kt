@@ -90,7 +90,11 @@ internal fun InfoCard(
                 if (poi != null) {
                     InfoLine(poi.position.holoCoordinates())
                     listOfNotNull(
-                        "© OpenStreetMap contributors".takeIf { poi.source == PoiSource.OSM || poi.source == PoiSource.DEMO },
+                        when {
+                            poi.id.startsWith("mvt:") -> "© OpenMapTiles © OpenStreetMap contributors"
+                            poi.source == PoiSource.OSM || poi.source == PoiSource.DEMO -> "© OpenStreetMap contributors"
+                            else -> null
+                        },
                         details.descriptionSource,
                         "標高: 国土地理院".takeIf { details.groundElevationMeters != null },
                     ).distinct().forEach { InfoLine(it) }

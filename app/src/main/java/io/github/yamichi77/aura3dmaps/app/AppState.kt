@@ -8,6 +8,7 @@ sealed interface NorthStatus {
     data object Unset : NorthStatus
     data class Vps(val uncertaintyDegrees: Double) : NorthStatus
     data object Manual : NorthStatus
+    data object Demo : NorthStatus
     data class Walking(val uncertaintyDegrees: Double) : NorthStatus
 }
 
@@ -21,6 +22,8 @@ data class AppState(
     val data: DataStatus = DataStatus.OFFLINE,
     val selectedPinId: String? = null,
     val holoNoFix: Boolean = false,
+    val floorOffsetMeters: Int = 0,
+    val elevationStatus: String? = null,
 ) {
     val position: LatLng? get() = location?.let { LatLng(it.latitude, it.longitude) }
     val accuracyMeters: Float? get() = location?.accuracyMeters

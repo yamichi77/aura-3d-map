@@ -1,7 +1,16 @@
 package io.github.yamichi77.aura3dmaps.preview
 
+import io.github.yamichi77.aura3dmaps.ar.ArSafetyResult
+import io.github.yamichi77.aura3dmaps.ar.relativeBearing
+import io.github.yamichi77.aura3dmaps.ar.scene.meshColor
 import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshData
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
+import java.awt.BasicStroke
+import java.awt.Color
+import java.awt.RenderingHints
+import java.awt.geom.Ellipse2D
+import java.awt.geom.Line2D
+import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.io.File
@@ -70,6 +79,57 @@ object PreviewRenderer {
         for (draw in draws) raster.draw(draw)
         file.parentFile?.mkdirs()
         check(ImageIO.write(raster.image(), "png", file))
+    }
+
+
+    /** Project the AR heads into the AURA field of view. Line pairs mark the label footprint. */
+    internal fun writeArPng(file: File, visuals: ArSafetyResult, bearingDegrees: Double): Int {
+        val width = 1100
+        val height = 740
+        val focal = width / (2 * tan(Math.toRadians(30.5)))
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        val graphics = image.createGraphics()
+        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        var heads = 0
+        try {
+            for (pin in visuals.dots + visuals.visible) {
+                val relative = Math.toRadians(relativeBearing(pin.placement.bearingDegrees, bearingDegrees))
+                val depth = kotlin.math.cos(relative)
+                if (depth <= 0.0) continue
+                val x = width / 2 + focal * tan(relative)
+                val y = height / 2 - focal * tan(Math.toRadians(pin.placement.elevationDegrees)) / depth
+                if (x !in 0.0..width.toDouble() || y !in 0.0..height.toDouble()) continue
+                val color = pin.style.color.meshColor()
+                graphics.color = Color(color.red, color.green, color.blue, pin.opacity)
+                val isDot = pin in visuals.dots
+                val r = (focal * tan(Math.toRadians(if (isDot) 0.30 else 1.10)) / depth)
+                if (isDot) {
+                    graphics.fill(Path2D.Double().apply {
+                        moveTo(x, y - r); lineTo(x + r, y); lineTo(x, y + r); lineTo(x - r, y); closePath()
+                    })
+                    continue
+                }
+                heads++
+                val stroke = (focal * tan(Math.toRadians(0.35))).toFloat()
+                graphics.stroke = BasicStroke(stroke)
+                graphics.draw(Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r))
+                graphics.fill(Ellipse2D.Double(x - stroke / 2, y - stroke / 2, stroke.toDouble(), stroke.toDouble()))
+                val bottom = y + r + focal * tan(Math.toRadians(3.0)) / depth
+                graphics.stroke = BasicStroke(stroke / 2)
+                graphics.draw(Line2D.Double(x, y + r, x, bottom))
+                if (pin.showLabel) {
+                    val left = x + r * 1.50
+                    val len = (pin.placement.poi.name.length * r * 0.19).coerceIn(r, 3.8 * r)
+                    graphics.draw(Line2D.Double(left, y - r * 0.30, left + len, y - r * 0.30))
+                    graphics.draw(Line2D.Double(left, y + r * 0.28, left + len * 0.72, y + r * 0.28))
+                }
+            }
+        } finally {
+            graphics.dispose()
+        }
+        file.parentFile?.mkdirs()
+        check(ImageIO.write(image, "png", file))
+        return heads
     }
 
     private data class CameraVertex(

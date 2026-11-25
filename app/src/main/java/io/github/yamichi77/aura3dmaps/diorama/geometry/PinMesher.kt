@@ -73,7 +73,7 @@ object PinMesher {
         return PinGeometry(id, base, head, color, stem, headMesh(color), head + Vec3(0.0, 0.015, 0.0))
     }
 
-    private fun headMesh(color: Rgba): MeshData = mesh {
+    internal fun headMesh(color: Rgba): MeshData = mesh {
         val top = Vec3(0.0, HEAD_RADIUS, 0.0)
         val bottom = Vec3(0.0, -HEAD_RADIUS, 0.0)
         val equator = listOf(Vec3(HEAD_RADIUS, 0.0, 0.0), Vec3(0.0, 0.0, -HEAD_RADIUS),

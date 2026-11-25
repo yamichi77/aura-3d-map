@@ -72,7 +72,7 @@ internal object ArSafety {
         )
     }
 
-    private fun inWalkingCenter(relative: Vec3, yaw: Double?): Boolean {
+    fun inWalkingCenter(relative: Vec3, yaw: Double?): Boolean {
         val elevation = Math.toDegrees(atan2(relative.y, hypot(relative.x, relative.z)))
         if (elevation >= WALKING_MAX_ELEVATION_DEGREES) return false
         // When the head points vertically its horizontal bearing is undefined.

@@ -16,6 +16,7 @@ import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize2d
+import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.PanelEntity
@@ -29,6 +30,7 @@ internal class TablePanel(
     height: Float,
     pose: Pose,
     owners: View,
+    pixelSize: IntSize2d? = null,
     content: @Composable () -> Unit,
 ) {
     private val view = ComposeView(session.context).apply {
@@ -37,7 +39,8 @@ internal class TablePanel(
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         setContent { AdditiveDisplayTheme { content() } }
     }
-    val entity = PanelEntity.create(session, view, FloatSize2d(width, height), name, pose, parent).apply {
+    val entity = (if (pixelSize == null) PanelEntity.create(session, view, FloatSize2d(width, height), name, pose, parent)
+        else PanelEntity.create(session, view, pixelSize, name, pose, parent)).apply {
         cornerRadius = 0f
         setEnabled(false)
     }

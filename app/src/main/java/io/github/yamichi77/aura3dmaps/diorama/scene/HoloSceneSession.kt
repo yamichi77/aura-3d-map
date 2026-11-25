@@ -14,6 +14,7 @@ import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diagnostics.runHoloDiagnosis
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +44,8 @@ internal class HoloSceneSession(
     private val pinCatalog: PinCatalog,
     private val details: PinDetailsRepository,
     private val cachedPosition: suspend () -> LatLng?,
+    private val onTableMode: suspend (AppMode, Map<String, Vec3>, () -> Unit) -> Unit = { _, _, begin -> begin() },
+    private val onPinPlaced: suspend (HoloController, String, Vec3) -> Unit = { _, _, _ -> },
 ) {
     private var lastBuildStart = 0L
 
@@ -70,6 +73,18 @@ internal class HoloSceneSession(
                 }
 
                 scene.initialize()
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    holo.pinPlaced.collect { event ->
+                        val point = scene.perceptionPoint(event.tableHeadPosition) ?: return@collect
+                        launch {
+                            try {
+                                onPinPlaced(holo, event.pinId, point)
+                            } finally {
+                                holo.pendingRealSpacePins.remove(event.pinId)
+                            }
+                        }
+                    }
+                }
                 launch {
                     app.state.map { it.location }.distinctUntilChanged().collect { sample ->
                         scene.updateLocation(sample)
@@ -83,10 +98,15 @@ internal class HoloSceneSession(
                     app.state.map { it.mode }.distinctUntilChanged().collectLatest {
                         if (it == AppMode.HOLO) {
                             scene.recenter()
-                            scene.showHolo(true)
+                            app.selectPin(holo.view.value.selectedPin?.id)
                         } else {
-                            scene.showHolo(false)
+                            holo.pendingRealSpacePins.clear()
                         }
+                        val heads = scene.renderedPins().mapNotNull { pin ->
+                            scene.perceptionPoint(pin.head)?.let { position -> pin.poi.id to position }
+                        }.toMap()
+                        onTableMode(it, heads) { if (it == AppMode.AR) scene.showHolo(false) }
+                        if (it == AppMode.HOLO) scene.showHolo(true)
                     }
                 }
                 app.state.map { it.mode to it.hiddenForSpeed }.distinctUntilChanged().collectLatest { (mode, fast) ->

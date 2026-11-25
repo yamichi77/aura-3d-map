@@ -28,6 +28,8 @@ import androidx.xr.compose.platform.LocalSpatialCapabilities
 import androidx.xr.runtime.Session
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.ModeController
+import io.github.yamichi77.aura3dmaps.ar.ArSession
+import io.github.yamichi77.aura3dmaps.ar.scene.ArSceneSession
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diagnostics.PROBE_TAG
 import io.github.yamichi77.aura3dmaps.diagnostics.runMeshProbe
@@ -176,18 +178,21 @@ class MainActivity : ComponentActivity() {
         }
 
         if (session != null && LocalSpatialCapabilities.current.isSpatialUiEnabled) {
+            val ar = remember(session) {
+                ArSession(session, controller, container, debug, !assets.list(DemoDataset.TOKYO_DIRECTORY).isNullOrEmpty())
+            }
             LaunchedEffect(session, owner) {
-                owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { runSpatialScene(session) }
+                owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { runSpatialScene(session, ar) }
             }
             if (debug.mode != "platetest" || state.hiddenForSpeed || showNotice) {
-                SpatialHud(session, state, showNotice, banner, dismissNotice, changeMode)
+                SpatialHud(session, state, showNotice, banner, dismissNotice, changeMode, ar, controller::cycleFloorOffset)
             }
         } else {
             PhoneScreen(state, showNotice, dismissNotice)
         }
     }
 
-    private suspend fun runSpatialScene(session: Session) {
+    private suspend fun runSpatialScene(session: Session, ar: ArSession) {
         try {
             if (debug.mode in setOf("meshprobe", "holotest", "platetest")) {
                 controller.state.map { it.hiddenForSpeed }.distinctUntilChanged().collectLatest { fast ->
@@ -201,17 +206,21 @@ class MainActivity : ComponentActivity() {
                         runHoloSession(session)
                     }
                 }
-            } else {
-                runHoloSession(session)
+            } else coroutineScope {
+                val scene = ArSceneSession(session, window.decorView, controller, ar)
+                launch { scene.run() }
+                runHoloSession(session, scene, ar)
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            Log.e("Aura3d", "holo scene FAIL: ${error.javaClass.simpleName}", error)
+            Log.e("Aura3d", "spatial scene FAIL: ${error.javaClass.simpleName}", error)
         }
     }
 
-    private suspend fun runHoloSession(session: Session) = coroutineScope {
+    private suspend fun runHoloSession(
+        session: Session, arScene: ArSceneSession? = null, ar: ArSession? = null,
+    ) = coroutineScope {
         // holotest exercises the same repository API without touching the user's pins.
         val testDir = if (debug.mode == "holotest") createTempDirectory(cacheDir.toPath(), "holotest-").toFile() else null
         try {
@@ -224,6 +233,15 @@ class MainActivity : ComponentActivity() {
                 }, userPins, catalog, container.pinDetailsRepository,
                 cachedPosition = {
                     if (locationGranted.value) container.locationRepository.lastKnownPosition() else null
+                },
+                onTableMode = { mode, heads, begin ->
+                    if (arScene != null) arScene.modeChanged(mode, heads, begin) else begin()
+                },
+                onPinPlaced = { holo, id, point ->
+                    if (ar != null && arScene != null && !ar.fast) {
+                        holo.realSpaceNorthMissing.value = !ar.hud.value.hasNorth
+                        if (ar.hud.value.hasNorth) arScene.placed(id, point)
+                    }
                 },
             ).run()
         } finally {

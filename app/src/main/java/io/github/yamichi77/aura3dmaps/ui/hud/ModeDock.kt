@@ -31,6 +31,8 @@ internal fun ModeDock(
     onDismissNotice: () -> Unit,
     onModeChange: (AppMode) -> Unit,
     modifier: Modifier = Modifier,
+    onCalibration: () -> Unit = {},
+    onCycleFloor: () -> Unit = {},
 ) {
     Column(
         modifier = modifier.padding(4.dp),
@@ -44,6 +46,10 @@ internal fun ModeDock(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (mode in AppMode.entries) {
                         QuantumButton(mode, selected = mode == state.mode, onClick = { onModeChange(mode) })
+                    }
+                    if (state.mode == AppMode.AR) {
+                        QuantumLabeledButton("方位合わせ", HudIcon.COMPASS, onClick = onCalibration)
+                        QuantumLabeledButton("床 +${state.floorOffsetMeters}m", HudIcon.FLOOR, onClick = onCycleFloor)
                     }
                 }
                 ModeStatusLine(state)
@@ -64,6 +70,7 @@ internal fun ModeStatusLine(state: AppState) {
         NorthStatus.Unset -> "方位 未設定"
         is NorthStatus.Vps -> "方位 VPS ±${status.uncertaintyDegrees.roundToInt()}°"
         NorthStatus.Manual -> "方位 手動"
+        NorthStatus.Demo -> "方位 デモ"
         is NorthStatus.Walking -> "方位 歩行 ±${status.uncertaintyDegrees.roundToInt()}°"
     }
     val data = when (state.data) {
@@ -76,7 +83,8 @@ internal fun ModeStatusLine(state: AppState) {
         modifier = Modifier.testTag("mode_status"),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        for (label in listOf(location, north, data)) {
+        val altitude = if (state.mode == AppMode.AR) "高度 ${state.elevationStatus ?: "不明"}" else null
+        for (label in listOfNotNull(location, north, data, altitude)) {
             Text(label, color = HoloPalette.teal, fontSize = textSize, fontWeight = FontWeight.Medium)
         }
     }

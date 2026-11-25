@@ -13,6 +13,7 @@ data class LocationSample(
     val speedMps: Float? = null,
     val bearingDeg: Float? = null,
     val bearingAccuracyDeg: Float? = null,
+    val mslAltitudeMeters: Double? = null,
 )
 
 interface LocationRepository {
