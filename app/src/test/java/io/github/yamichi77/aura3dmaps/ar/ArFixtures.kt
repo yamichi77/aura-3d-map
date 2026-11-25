@@ -22,7 +22,7 @@ internal fun testPoi(
     ground: Double? = null,
     importance: Double = 0.6,
     source: PoiSource = PoiSource.DEMO,
-) = Poi(id, id, position, category, height, false, ground, importance, source = source)
+) = Poi(id, id, position, category, height, null, ground, importance, source = source)
 
 internal fun pointAt(distance: Double, bearing: Double): LatLng {
     val angle = Math.toRadians(bearing)

@@ -38,7 +38,7 @@ internal fun File.writeAtomically(write: (File) -> Unit) {
     }
 }
 
-internal class HttpStatusException(val status: Int) : IOException("HTTP $status")
+internal class HttpStatusException(val status: Int, val retryAfterSeconds: Long? = null) : IOException("HTTP $status")
 
 internal suspend fun requestBytes(
     url: URL,
@@ -60,7 +60,9 @@ internal suspend fun requestBytes(
             connection.outputStream.use { it.write(form) }
         }
         val status = connection.responseCode
-        if (status !in 200..299) throw HttpStatusException(status)
+        if (status !in 200..299) {
+            throw HttpStatusException(status, connection.getHeaderField("Retry-After")?.toLongOrNull())
+        }
         connection.inputStream.use { it.readBytes() }
     } finally {
         connection.disconnect()

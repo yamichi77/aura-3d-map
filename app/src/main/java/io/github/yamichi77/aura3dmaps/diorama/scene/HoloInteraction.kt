@@ -14,6 +14,7 @@ import androidx.xr.runtime.math.Vector3
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.data.PinDetailsRepository
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
@@ -276,9 +277,17 @@ internal class HoloInteraction(
 
     fun updateLabels(pins: List<RenderedPin>, eye: Vec3?) {
         if (!available) return
-        val selected = holo.view.value.selectedPin?.id
+        val selected = holo.view.value.selectedPin
+        val selectedPin = pins.firstOrNull { it.poi.id == selected?.id }
+        val updated = selectedPin?.poi
+        if (selected != null && updated != null && (updated.heightSource == HeightSource.WIKIDATA ||
+                (updated.heightSource == HeightSource.VECTOR_TILE && selected.heightSource != HeightSource.WIKIDATA))
+        ) {
+            val refreshed = selected.copy(heightMeters = updated.heightMeters, heightSource = updated.heightSource)
+            if (refreshed != selected) holo.select(refreshed)
+        }
         val ranked = pins.sortedByDescending { it.poi.importance }.take(6)
-        val shown = (ranked + pins.filter { it.poi.id == selected }).distinctBy { it.poi.id }
+        val shown = (ranked + listOfNotNull(selectedPin)).distinctBy { it.poi.id }
         for ((index, label) in labels.withIndex()) {
             val pin = shown.getOrNull(index)
             if (pin == null) label.hide() else label.update(pin.poi, pin.head, eye)
@@ -309,5 +318,5 @@ internal class HoloInteraction(
         poi.tags["opening_hours"], poi.tags["website"])
 }
 
-private fun UserPin.toPoi() = Poi("user:$id", name, position, PoiCategory.USER, null, false, null, 1.0,
+private fun UserPin.toPoi() = Poi("user:$id", name, position, PoiCategory.USER, null, null, null, 1.0,
     if (note.isBlank()) emptyMap() else mapOf("description" to note), PoiSource.USER)

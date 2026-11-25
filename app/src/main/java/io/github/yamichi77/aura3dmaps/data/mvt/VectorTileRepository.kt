@@ -50,6 +50,10 @@ class VectorTileRepository(
     private val inFlight = ConcurrentHashMap<Request, CompletableDeferred<TileResult?>>()
     private val memory = LinkedHashMap<Request, CachedTile>(6, 0.75f, true)
 
+    internal fun loadedBuildings(keys: List<TileKey>, demo: Boolean) = synchronized(memory) {
+        keys.flatMap { memory[Request(it, demo)]?.features?.buildings.orEmpty() }
+    }
+
     suspend fun tile(key: TileKey, demo: Boolean = false): TileResult {
         require(key.z == 14 && key.x in 0 until (1 shl key.z) && key.y in 0 until (1 shl key.z))
         val request = Request(key, demo)

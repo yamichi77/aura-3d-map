@@ -10,6 +10,7 @@ import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
 import io.github.yamichi77.aura3dmaps.data.osm.TileSource
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
 import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
 import java.io.File
@@ -21,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.json.JSONObject
 
 class DemoDatasetTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -30,6 +32,7 @@ class DemoDatasetTest {
         val assets = File("src/main/assets")
         val attribution = assets.resolve("demo/ATTRIBUTION.txt")
         assertTrue(attribution.readText().contains("OpenFreeMap © OpenMapTiles Data from OpenStreetMap (ODbL)"))
+        assertTrue(attribution.readText().contains("高さ: Wikidata（CC0）"))
         val directory = assets.resolve(DemoDataset.TOKYO_DIRECTORY)
         val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
         val tiles = VectorTileRepository(temporary.root, "test", isOnline = { false }, demoDataset = dataset,
@@ -73,6 +76,8 @@ class DemoDatasetTest {
             assertEquals("Demo Overpass $key", TileSource.ASSET, result.source)
             result.features.pois
         }.distinctBy { it.id }
+        val bundledHeights = dataset.open(WikidataClient.HEIGHTS_PATH)!!.bufferedReader().use { JSONObject(it.readText()) }
+        assertEquals(osmPois.mapNotNull { it.tags["wikidata"] }.toSet(), bundledHeights.keys().asSequence().toSet())
         val bytes = directory.walkTopDown().filter(File::isFile).sumOf(File::length) + attribution.length()
         assertTrue(bytes <= 8_000_000L)
         println("Tokyo demo: ${vectorKeys.size} MVT, ${demKeys.size} DEM, ${osmFiles.size} Overpass, $bytes bytes")

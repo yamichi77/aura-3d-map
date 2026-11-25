@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.data.osm
 
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.wikidata.withWikidataHeights
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.geo.TileMath
@@ -25,8 +26,6 @@ class MapAreaRepository(
     private val tiles: OsmTileRepository,
     private val isOnline: () -> Boolean = { true },
 ) {
-    private val poiAreas = PoiAreaRepository(tiles)
-
     private sealed interface Update {
         data class Shape(val tile: TileResult) : Update
         data class Overlay(val pois: List<Poi>) : Update
@@ -45,7 +44,7 @@ class MapAreaRepository(
         }
         val overlays = flow {
             for (key in keys) {
-                val pois = poiAreas.overpassTile(key, demo).features.pois
+                val pois = tiles.poiTile(key, demo).features.pois
                 if (pois.isNotEmpty()) emit(Update.Overlay(pois))
             }
         }
@@ -71,8 +70,11 @@ class MapAreaRepository(
             val vectorPois = features.pois.filterNot { poi ->
                 byName[poi.name].orEmpty().any { GeoMath.distanceMeters(poi.position, it.position) <= 40.0 }
             }
-            val enriched = PoiBuildingLinker.linkByPosition(overpass.values.toList(), features.buildings)
-            emit(MapAreaSnapshot(features.copy(pois = vectorPois + enriched), loading, failed, !isOnline() || networkFailure))
+            val linked = PoiBuildingLinker.linkByPosition(overpass.values.toList(), features.buildings)
+            val pois = (vectorPois + linked).map { tiles.resolveLocalHeight(it, demo) }
+            emit(MapAreaSnapshot(features.copy(pois = pois), loading, failed, !isOnline() || networkFailure))
         }
-    }.flowOn(Dispatchers.Default)
+    }.withWikidataHeights(tiles.wikidata, demo, { it.features.pois }, { snapshot, pois ->
+        snapshot.copy(features = snapshot.features.copy(pois = pois))
+    }).flowOn(Dispatchers.Default)
 }

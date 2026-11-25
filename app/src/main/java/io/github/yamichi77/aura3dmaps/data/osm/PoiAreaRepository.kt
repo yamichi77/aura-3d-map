@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.data.osm
 
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.wikidata.withWikidataHeights
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.geo.TileKey
@@ -12,10 +13,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
 class PoiAreaRepository(private val tiles: OsmTileRepository) {
-    internal suspend fun overpassTile(key: TileKey, demo: Boolean): TileResult = tiles.poiTile(key, demo)
-
     /** The osm: and mvt: ID prefixes identify the feed for both kinds of OSM POI. */
-    fun poisAround(center: LatLng, demo: Boolean = false): Flow<List<Poi>> = flow {
+    fun poisAround(center: LatLng, demo: Boolean = false): Flow<List<Poi>> = flow<List<Poi>> {
         val pois = linkedMapOf<String, Poi>()
         emit(emptyList())
         val localRange = 2_000.0
@@ -29,7 +28,7 @@ class PoiAreaRepository(private val tiles: OsmTileRepository) {
                         (poi.category == PoiCategory.TOWER || (poi.heightMeters ?: 0.0) >= 150.0)
                     ) farRange else radius
                     if (poi.id !in pois && GeoMath.distanceMeters(center, poi.position) <= range) {
-                        pois[poi.id] = poi
+                        pois[poi.id] = tiles.resolveLocalHeight(poi, demo)
                         changed = true
                     }
                 }
@@ -37,9 +36,9 @@ class PoiAreaRepository(private val tiles: OsmTileRepository) {
             }
         }
         load(localRange, 14) { key ->
-            val overpass = overpassTile(key, demo)
+            val overpass = tiles.poiTile(key, demo)
             if (overpass.source != TileSource.NONE) overpass else tiles.vectorTiles.tile(key, demo)
         }
         load(farRange, 12) { tiles.farTile(it, demo) }
-    }.flowOn(Dispatchers.Default)
+    }.withWikidataHeights(tiles.wikidata, demo, { it }, { _, pois -> pois }).flowOn(Dispatchers.Default)
 }

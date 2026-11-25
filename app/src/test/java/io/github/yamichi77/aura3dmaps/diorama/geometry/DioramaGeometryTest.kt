@@ -253,7 +253,7 @@ class DioramaGeometryTest {
     private fun poi(
         id: String, location: LatLng, category: PoiCategory = PoiCategory.BUILDING,
         importance: Double = 0.5, buildingId: Long? = null,
-    ) = Poi(id, id, location, category, null, false, null, importance,
+    ) = Poi(id, id, location, category, null, null, null, importance,
         source = PoiSource.DEMO, buildingId = buildingId)
 
     private fun maxAlpha(mesh: MeshData) = mesh.colors.filterIndexed { index, _ -> index % 4 == 3 }.max().toDouble()

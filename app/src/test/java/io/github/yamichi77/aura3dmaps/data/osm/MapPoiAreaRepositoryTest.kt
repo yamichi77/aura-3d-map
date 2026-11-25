@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.data.osm
 
 import io.github.yamichi77.aura3dmaps.data.HttpStatusException
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.mvt.MvtFixtureFeature
 import io.github.yamichi77.aura3dmaps.data.mvt.MvtType
 import io.github.yamichi77.aura3dmaps.data.mvt.TILE_JSON_URL
@@ -10,6 +11,7 @@ import io.github.yamichi77.aura3dmaps.data.mvt.mvtLayer
 import io.github.yamichi77.aura3dmaps.data.mvt.mvtPoi
 import io.github.yamichi77.aura3dmaps.data.mvt.mvtTile
 import io.github.yamichi77.aura3dmaps.data.mvt.rectangle
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
 import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
 import kotlinx.coroutines.CompletableDeferred
@@ -91,6 +93,55 @@ class MapPoiAreaRepositoryTest {
         val original = repo.poisAround(center).toList().last().single()
         assertEquals("osm:node:7", original.id)
     }
+
+    @Test
+    fun emitsTheOsmHeightThenPublishesWikidataWhileFarTilesAreStillLoading() = runBlocking {
+        withTimeout(5_000) {
+            val allowWikidata = CompletableDeferred<Unit>()
+            val allowFarTiles = CompletableDeferred<Unit>()
+            val localQueries = TileMath.tilesCovering(center, 2_000.0, 14).map(OverpassQueries::poiTile).toSet()
+            val client = OverpassClient("test", transport = OverpassTransport { _, _, query ->
+                if (query !in localQueries) allowFarTiles.await()
+                if (query == OverpassQueries.poiTile(key)) towerTags(""","height":"21","wikidata":"Q183536"""")
+                else """{"elements":[]}"""
+            })
+            val wikidata = WikidataClient(temporary.root, "test", fetch = { _, _ ->
+                allowWikidata.await()
+                """{"success":1,"entities":{"Q183536":{"claims":{"P2048":[{"rank":"normal","mainsnak":{
+                    "datavalue":{"type":"quantity","value":{"amount":"+332.6","unit":"http://www.wikidata.org/entity/Q11573"}}
+                }}]}}}}"""
+            })
+            val repo = PoiAreaRepository(OsmTileRepository(temporary.root, client, wikidata = wikidata))
+            val snapshots = repo.poisAround(center).onEach { pois ->
+                when (pois.singleOrNull()?.heightSource) {
+                    HeightSource.OSM_TAG -> allowWikidata.complete(Unit)
+                    HeightSource.WIKIDATA -> allowFarTiles.complete(Unit)
+                    else -> Unit
+                }
+            }.toList()
+            assertEquals(listOf(null, 21.0, 332.6), snapshots.map { it.singleOrNull()?.heightMeters })
+            assertEquals(HeightSource.WIKIDATA, snapshots.last().single().heightSource)
+        }
+    }
+
+    @Test
+    fun towerUsesVectorHeightOnlyFromPreviouslyLoadedTiles() = runBlocking {
+        val vector = vectorTiles(mvtTile(mvtLayer("building", MvtFixtureFeature(MvtType.POLYGON,
+            listOf(rectangle(2060, 2030, 2100, 2060)), mapOf("render_height" to 68), id = 123u))))
+        val client = OverpassClient("test", transport = OverpassTransport { _, _, query ->
+            if (query == OverpassQueries.poiTile(key)) towerTags(""","building:levels":"12"""")
+            else """{"elements":[]}"""
+        })
+        val repo = PoiAreaRepository(OsmTileRepository(temporary.root, client, vectorTiles = vector))
+        assertEquals(HeightSource.LEVELS, repo.poisAround(center).toList().last().single().heightSource)
+        vector.tile(key)
+        val withTile = repo.poisAround(center).toList().last().single()
+        assertEquals(HeightSource.VECTOR_TILE, withTile.heightSource)
+        assertEquals(68.0, withTile.heightMeters!!, 1e-6)
+    }
+
+    private fun towerTags(extra: String) = """{"elements":[{"type":"node","id":1,"lat":${center.lat},"lon":${center.lng},
+        "tags":{"name":"Test Tower","man_made":"tower"$extra}}]}"""
 
     private fun vectorTiles(bytes: ByteArray) = VectorTileRepository(
         temporary.root, "test", transport = VectorTileTransport { url, _ ->
