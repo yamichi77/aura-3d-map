@@ -5,7 +5,7 @@ import io.github.yamichi77.aura3dmaps.data.HttpStatusException
 import io.github.yamichi77.aura3dmaps.data.SystemDataClock
 import io.github.yamichi77.aura3dmaps.data.requestBytes
 import io.github.yamichi77.aura3dmaps.data.userAgent
-import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.sync.Mutex
@@ -21,7 +21,7 @@ class OverpassClient(
     private val clock: Clock = SystemDataClock,
     private val transport: OverpassTransport = OverpassTransport { url, agent, query ->
         val form = "data=" + URLEncoder.encode(query, Charsets.UTF_8.name())
-        requestBytes(url, agent, form.toByteArray()).toString(Charsets.UTF_8)
+        requestBytes(url, agent, form.toByteArray(), readTimeoutMillis = 90_000).toString(Charsets.UTF_8)
     },
 ) {
     private val userAgent = userAgent(versionName)
@@ -31,10 +31,12 @@ class OverpassClient(
         for (waitMillis in listOf(10_000L, 30_000L, 60_000L)) {
             try {
                 return@withLock transport.post(endpoint, userAgent, query)
-            } catch (e: IOException) {
-                if (e is HttpStatusException && e.status !in setOf(429, 504)) throw e
-                clock.sleep(waitMillis)
+            } catch (e: HttpStatusException) {
+                if (e.status !in setOf(429, 502, 504)) throw e
+            } catch (_: SocketTimeoutException) {
+                // Retry when the server takes too long to respond.
             }
+            clock.sleep(waitMillis)
         }
         transport.post(endpoint, userAgent, query)
     }

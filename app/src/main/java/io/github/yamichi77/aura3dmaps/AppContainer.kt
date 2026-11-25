@@ -12,6 +12,7 @@ import io.github.yamichi77.aura3dmaps.data.address.AndroidReverseGeocoder
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.elevation.ElevationRepository
 import io.github.yamichi77.aura3dmaps.data.elevation.GsiDemTileClient
+import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileRepository
 import io.github.yamichi77.aura3dmaps.data.osm.MapAreaRepository
 import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
@@ -65,10 +66,13 @@ internal class AppContainer(context: Context) {
             }
         }
     }
+    private val vectorTileRepository by lazy {
+        VectorTileRepository(context.filesDir, BuildConfig.VERSION_NAME, isOnline = ::isOnline, demoDataset = demoDataset)
+    }
     val osmTileRepository by lazy {
         OsmTileRepository(
             context.filesDir, OverpassClient(BuildConfig.VERSION_NAME),
-            isOnline = ::isOnline, demoDataset = demoDataset,
+            isOnline = ::isOnline, demoDataset = demoDataset, vectorTiles = vectorTileRepository,
         )
     }
     val mapAreaRepository by lazy { MapAreaRepository(osmTileRepository, ::isOnline) }

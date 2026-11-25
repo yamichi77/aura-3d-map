@@ -8,6 +8,7 @@ import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URL
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -15,7 +16,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,7 +24,7 @@ import org.junit.rules.TemporaryFolder
 
 class OsmTileRepositoryTest {
     @get:Rule val temporary = TemporaryFolder()
-    private val tile = TileKey(16, 32000, 32000)
+    private val tile = TileKey(14, 8000, 8000)
     private val empty = """{"elements":[]}"""
     private val fixture get() = checkNotNull(javaClass.getResource("/overpass-synthetic.json")).readText()
 
@@ -41,31 +41,31 @@ class OsmTileRepositoryTest {
         })
         val tiles = OsmTileRepository(temporary.root, client, clock, { online })
 
-        assertEquals(TileSource.NETWORK, tiles.mapTile(tile).source)
-        assertEquals(TileSource.CACHE, tiles.mapTile(tile).source)
+        assertEquals(TileSource.NETWORK, tiles.poiTile(tile).source)
+        assertEquals(TileSource.CACHE, tiles.poiTile(tile).source)
         assertEquals(1, requests)
         clock.now += DAY * 31
-        val refreshed = tiles.mapTile(tile)
+        val refreshed = tiles.poiTile(tile)
         assertEquals(TileSource.NETWORK, refreshed.source)
-        assertEquals(2, refreshed.features.buildings.size)
+        assertEquals(4, refreshed.features.pois.size)
         clock.now += DAY * 31
         online = false
-        val offline = tiles.mapTile(tile)
+        val offline = tiles.poiTile(tile)
         assertEquals(TileFailure.OFFLINE, offline.failure)
         assertEquals(TileSource.CACHE, offline.source)
         assertEquals(refreshed.features, offline.features)
         assertEquals(2, requests)
         online = true
         connected = false
-        val stale = tiles.mapTile(tile)
+        val stale = tiles.poiTile(tile)
         assertEquals(TileFailure.NETWORK, stale.failure)
         assertEquals(refreshed.features, stale.features)
-        assertEquals(listOf(10_000L, 30_000L, 60_000L), clock.sleeps)
-        assertEquals(6, requests)
+        assertTrue(clock.sleeps.isEmpty())
+        assertEquals(3, requests)
     }
 
     @Test
-    fun retries429And504OnInjectedEndpointButReturnsOtherHttpErrors() = runBlocking {
+    fun retries429Then502ThenReadTimeoutAndStopsAfterThirdRetry() = runBlocking {
         val clock = FakeClock()
         val endpoint = URL("https://example.invalid/interpreter")
         var count = 0
@@ -75,8 +75,9 @@ class OsmTileRepositoryTest {
             assertEquals("test query", query)
             when (++count) {
                 1 -> throw HttpStatusException(429)
-                2 -> throw HttpStatusException(504)
-                else -> throw HttpStatusException(403)
+                2 -> throw HttpStatusException(502)
+                3 -> throw SocketTimeoutException("Read timed out")
+                else -> throw HttpStatusException(504)
             }
         })
         val status = try {
@@ -85,13 +86,26 @@ class OsmTileRepositoryTest {
         } catch (e: HttpStatusException) {
             e.status
         }
-        assertEquals(403, status)
-        assertEquals(listOf(10_000L, 30_000L), clock.sleeps)
-        assertEquals(3, count)
+        assertEquals(504, status)
+        assertEquals(listOf(10_000L, 30_000L, 60_000L), clock.sleeps)
+        assertEquals(4, count)
     }
 
     @Test
-    fun overlappingRequestsShareTheSameAttemptAndAreaEmitsProgress() = runBlocking {
+    fun retries504AndReturnsSuccessfulResponseWithoutExtraWaits() = runBlocking {
+        val clock = FakeClock()
+        var count = 0
+        val client = OverpassClient("test", clock = clock, transport = OverpassTransport { _, _, _ ->
+            if (++count == 1) throw HttpStatusException(504)
+            empty
+        })
+        assertEquals(empty, client.query("test query"))
+        assertEquals(listOf(10_000L), clock.sleeps)
+        assertEquals(2, count)
+    }
+
+    @Test
+    fun overlappingRequestsShareTheSameAttempt() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var requests = 0
@@ -102,24 +116,14 @@ class OsmTileRepositoryTest {
             throw HttpStatusException(403)
         })
         val tiles = OsmTileRepository(temporary.root, client)
-        val first = async { tiles.mapTile(tile) }
+        val first = async { tiles.poiTile(tile) }
         started.await()
-        val sameTile = async(start = CoroutineStart.UNDISPATCHED) { tiles.mapTile(tile) }
+        val sameTile = async(start = CoroutineStart.UNDISPATCHED) { tiles.poiTile(tile) }
         release.complete(Unit)
         assertEquals(first.await(), sameTile.await())
+        assertEquals(TileFailure.HTTP, first.await().failure)
         assertEquals(1, requests)
 
-        val center = LatLng(0.0, 0.0)
-        val onlineClient = OverpassClient("test", transport = OverpassTransport { _, _, _ -> fixture })
-        val area = MapAreaRepository(OsmTileRepository(temporary.root, onlineClient))
-        val snapshots = area.mapArea(center, 300.0).toList()
-        val keys = TileMath.tilesCovering(center, 390.0, 16)
-        assertEquals(keys.size + 1, snapshots.size)
-        assertEquals(keys.size, snapshots.first().loadingTiles)
-        assertEquals(0, snapshots.last().loadingTiles)
-        assertEquals(2, snapshots.last().features.buildings.size)
-        assertFalse(snapshots.last().offline)
-        assertTrue(snapshots.drop(1).all { it.failedTiles == 0 })
         assertNull(first.await().features.pois.firstOrNull())
     }
 

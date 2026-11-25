@@ -1,3 +1,6 @@
+OpenFreeMap © OpenMapTiles Data from OpenStreetMap (ODbL)
+https://openfreemap.org/
+https://openmaptiles.org/
 © OpenStreetMap contributors (ODbL)
 https://www.openstreetmap.org/copyright
 標高: 国土地理院 標高タイル

@@ -1,10 +1,16 @@
 package io.github.yamichi77.aura3dmaps.data.demo
 
+import io.github.yamichi77.aura3dmaps.data.model.AreaKind
+import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
+import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileRepository
+import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileTransport
 import io.github.yamichi77.aura3dmaps.data.osm.OsmTileKind
 import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
 import io.github.yamichi77.aura3dmaps.data.osm.TileSource
+import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
 import java.io.File
 import javax.imageio.ImageIO
@@ -12,7 +18,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -21,24 +26,27 @@ class DemoDatasetTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun readsAtLeast500UniqueBuildingsFromAssetsWhileOffline() = runBlocking {
+    fun decodesBundledTokyoStationAndElevationTilesOffline() = runBlocking {
         val assets = File("src/main/assets")
-        assertTrue(assets.resolve("demo/ATTRIBUTION.txt").isFile)
+        val attribution = assets.resolve("demo/ATTRIBUTION.txt")
+        assertTrue(attribution.readText().contains("OpenFreeMap © OpenMapTiles Data from OpenStreetMap (ODbL)"))
         val directory = assets.resolve(DemoDataset.TOKYO_DIRECTORY)
-        assumeTrue("Tokyo demo assets were unavailable at fetch time", directory.isDirectory)
         val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
-        val overpass = OverpassClient("test", transport = OverpassTransport { _, _, _ ->
-            error("Demo assets must load offline")
-        })
-        val tiles = OsmTileRepository(temporary.root, overpass, isOnline = { false }, demoDataset = dataset)
+        val tiles = VectorTileRepository(temporary.root, "test", isOnline = { false }, demoDataset = dataset,
+            transport = VectorTileTransport { _, _ -> error("Demo tiles must load offline") })
         val center = DemoDataset.TOKYO_CENTER
-        val map = TileMath.tilesCovering(center, 700.0, OsmTileKind.MAP.zoom).map { tiles.mapTile(it, demo = true) }
-        val pois = TileMath.tilesCovering(center, 2_000.0, OsmTileKind.POI.zoom).map { tiles.poiTile(it, demo = true) }
-        val far = TileMath.tilesCovering(center, 10_000.0, OsmTileKind.FAR.zoom).map { tiles.farTile(it, demo = true) }
-        for (tile in map + pois + far) assertEquals(TileSource.ASSET, tile.source)
-        assertTrue(map.flatMap { it.features.buildings }.distinctBy { it.id }.size >= 500)
-        assertTrue(pois.any { it.features.pois.isNotEmpty() })
-        assertTrue(far.any { it.features.pois.isNotEmpty() })
+        val vectorKeys = TileMath.tilesCovering(center, 1_500.0, 14)
+        val map = vectorKeys.fold(MapFeatures()) { all, key ->
+            val tile = tiles.tile(key, demo = true)
+            assertEquals("Demo MVT $key", TileSource.ASSET, tile.source)
+            all + tile.features
+        }
+        assertTrue("Only ${map.buildings.size} buildings", map.buildings.size >= 1_000)
+        assertTrue(map.buildings.any { (it.heightMeters ?: 0.0) > 0 })
+        assertTrue(map.roads.isNotEmpty())
+        assertTrue(map.rails.isNotEmpty())
+        assertTrue(map.areas.any { it.kind == AreaKind.WATER })
+        assertTrue(map.pois.any { it.category == PoiCategory.STATION && it.name in setOf("東京", "東京駅") })
         val demKeys = TileMath.tilesCovering(center, 2_000.0, 14)
         for (key in demKeys) {
             val image = dataset.open("dem/14/${key.x}_${key.y}.png")?.use { ImageIO.read(it) }
@@ -46,6 +54,30 @@ class DemoDatasetTest {
             assertEquals(256, image!!.width)
             assertEquals(256, image.height)
         }
-        assertTrue(directory.walkTopDown().filter(File::isFile).sumOf(File::length) <= 8_000_000L)
+        val osmFiles = directory.resolve("osm").walkTopDown().filter(File::isFile).toList()
+        val osmTiles = OsmTileRepository(temporary.root, OverpassClient("test", transport = OverpassTransport { _, _, _ ->
+            error("Demo POIs must load offline")
+        }), isOnline = { false }, demoDataset = dataset, vectorTiles = tiles)
+        val osmPois = osmFiles.flatMap { file ->
+            val kind = when (file.parentFile?.name) {
+                "14" -> OsmTileKind.POI
+                "12" -> OsmTileKind.FAR
+                else -> error("Unexpected Overpass asset path: $file")
+            }
+            val (x, y) = file.name.removeSuffix(".json.gzip").split('_').map(String::toInt)
+            val key = TileKey(kind.zoom, x, y)
+            val result = when (kind) {
+                OsmTileKind.POI -> osmTiles.poiTile(key, demo = true)
+                OsmTileKind.FAR -> osmTiles.farTile(key, demo = true)
+            }
+            assertEquals("Demo Overpass $key", TileSource.ASSET, result.source)
+            result.features.pois
+        }.distinctBy { it.id }
+        val bytes = directory.walkTopDown().filter(File::isFile).sumOf(File::length) + attribution.length()
+        assertTrue(bytes <= 8_000_000L)
+        println("Tokyo demo: ${vectorKeys.size} MVT, ${demKeys.size} DEM, ${osmFiles.size} Overpass, $bytes bytes")
+        println("Tokyo MVT: ${map.buildings.size} buildings, ${map.roads.size} roads, ${map.rails.size} rails," +
+            " ${map.areas.count { it.kind == AreaKind.WATER }} water areas, ${map.pois.size} POIs," +
+            " ${map.pois.count { it.category == PoiCategory.STATION }} station POIs. Overpass: ${osmPois.size} POIs.")
     }
 }
