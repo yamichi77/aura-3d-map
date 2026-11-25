@@ -1,0 +1,104 @@
+package io.github.yamichi77.aura3dmaps.diorama.scene
+
+import io.github.yamichi77.aura3dmaps.diorama.geometry.BaseMesher
+import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshData
+import io.github.yamichi77.aura3dmaps.diorama.geometry.Rgba
+import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
+import io.github.yamichi77.aura3dmaps.location.MotionState
+import java.nio.ByteOrder
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HoloSceneModelTest {
+    @Test
+    fun tableUsesWorldLevelAndHorizontalHeadYaw() {
+        assertEquals(Vec3(0.0, -0.5, -0.95), tablePose().position)
+        val placement = tablePose(Vec3(2.0, 1.7, -3.0), yawDegrees = -90.0)
+        assertEquals(2.95, placement.position.x, 1e-8)
+        assertEquals(1.2, placement.position.y, 1e-8)
+        assertEquals(-3.0, placement.position.z, 1e-8)
+        assertEquals(-90.0, placement.yawDegrees, 0.0)
+        val pose = yawPose(placement.yawDegrees, placement.position)
+        assertEquals(0f, pose.rotation.x, 1e-6f)
+        assertEquals(0f, pose.rotation.z, 1e-6f)
+        assertEquals(1f, pose.forward.x, 1e-6f)
+        assertEquals(0f, pose.forward.y, 1e-6f)
+    }
+
+    @Test
+    fun openingDrawsRimThenRaisesRingsAndDropsPins() {
+        val opening = HoloPhase.APPEARING
+        val rim = BaseMesher.rimSegments()
+        assertEquals(12, rim.size)
+        assertEquals(BaseMesher.build().rim.triangleCount, rim.sumOf(MeshData::triangleCount))
+        assertEquals(1f, HoloAnimator.rimAlpha(opening, 0.25, 5))
+        assertEquals(0f, HoloAnimator.rimAlpha(opening, 0.25, 6))
+        assertEquals(0f, HoloAnimator.detailAlpha(opening, 0.50))
+        assertEquals(0.5f, HoloAnimator.detailAlpha(opening, 0.65), 1e-6f)
+        assertTrue(HoloAnimator.ringScale(opening, 0.90, 0) > 0f)
+        assertEquals(0f, HoloAnimator.ringScale(opening, 0.90, 1))
+        assertEquals(1f, HoloAnimator.ringScale(opening, 1.8, 5))
+
+        val landing = HoloAnimator.pinLandingTime(0)
+        assertEquals(0.06, HoloAnimator.pinFallHeight(landing - 0.20, 0), 1e-8)
+        assertEquals(0.045, HoloAnimator.pinFallHeight(landing - 0.10, 0), 1e-8)
+        assertEquals(0.0, HoloAnimator.pinFallHeight(landing, 0), 1e-8)
+        assertTrue(HoloAnimator.pinFallHeight(landing, 5) > 0)
+        assertEquals(180.0, HoloAnimator.spin(4.0, period = 8.0), 1e-8)
+    }
+
+    @Test
+    fun closingSinksOuterRingFirstAndZoomHasAHiddenSwapPoint() {
+        assertEquals(1f, HoloAnimator.ringScale(HoloPhase.DISAPPEARING, 0.10, 0))
+        assertTrue(HoloAnimator.ringScale(HoloPhase.DISAPPEARING, 0.10, 5) < 1f)
+        assertEquals(0f, HoloAnimator.rimScale(HoloPhase.DISAPPEARING, 0.60))
+        assertEquals(0f, HoloAnimator.ringScale(HoloPhase.ZOOM_OUT, 0.25, 0))
+        assertEquals(0f, HoloAnimator.ringScale(HoloPhase.ZOOM_WAIT, 1.0, 0))
+        assertEquals(1f, HoloAnimator.ringScale(HoloPhase.ZOOM_IN, 0.50, 5))
+    }
+
+    @Test
+    fun walkingDimsAndFastDisablesIndependentlyOfAnimation() {
+        assertEquals(HoloVisibility(true, 1f), holoVisibility(MotionState.STOPPED))
+        assertEquals(HoloVisibility(true, 0.35f), holoVisibility(MotionState.WALKING))
+        assertEquals(HoloVisibility(false, 0f), holoVisibility(MotionState.FAST))
+        assertTrue(holoVisibility(MotionState.NO_FIX).enabled)
+    }
+
+    @Test
+    fun packsFloat3ThenRgbaAndIntIndicesInNativeOrder() {
+        val positions = floatArrayOf(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f)
+        val colors = floatArrayOf(1f, 0f, 0f, 0.25f, 0f, 1f, 0f, 0.5f, 0f, 0f, 1f, 0.75f)
+        val indices = intArrayOf(2, 0, 1)
+        val mesh = MeshData(positions, colors, indices)
+        val packed = checkNotNull(mesh.pack(true))
+        assertEquals(3, packed.vertexCount)
+        assertEquals(3, packed.indexCount)
+        assertEquals(28, packed.stride)
+        assertEquals(84, packed.vertices.remaining())
+        assertEquals(ByteOrder.nativeOrder(), packed.vertices.order())
+        val vertices = packed.vertices.asFloatBuffer()
+        repeat(3) { vertex ->
+            val values = FloatArray(7)
+            vertices.get(values)
+            assertArrayEquals(
+                positions.copyOfRange(3 * vertex, 3 * vertex + 3) + colors.copyOfRange(4 * vertex, 4 * vertex + 4),
+                values, 0f,
+            )
+        }
+        val packedIndices = IntArray(3)
+        packed.indices.asIntBuffer().get(packedIndices)
+        assertArrayEquals(indices, packedIndices)
+        assertEquals(Rgba(1f, 1f, 1f), packed.materialColor)
+
+        val fallback = checkNotNull(mesh.pack(false))
+        assertFalse(fallback.hasVertexColors)
+        assertEquals(12, fallback.stride)
+        assertEquals(36, fallback.vertices.remaining())
+        assertEquals(Rgba(1f / 3, 1f / 3, 1f / 3, 0.5f), fallback.materialColor)
+        assertEquals(0.30f, checkNotNull(mesh.pack(false, fallbackAlphaLimit = 0.30f)).materialColor.alpha)
+    }
+}

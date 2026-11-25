@@ -17,15 +17,38 @@ data class BaseGeometry(
 )
 
 object BaseMesher {
+    internal const val RIM_SEGMENTS = 12
+
+    internal fun rimSegments(radius: Double = 0.40): List<MeshData> = List(RIM_SEGMENTS) { index ->
+        rimMesh(arc(radius, index * 30.0, 30.0, 12), closed = false)
+    }
+
+    private fun rimMesh(points: List<Vec2>, closed: Boolean) = mesh {
+        groundStrip(points, 0.0, 0.0025, MeshPalette.core.withAlpha(0.90), closed)
+        glowStrip(points, 0.0, 0.009, MeshPalette.core.withAlpha(0.25), closed)
+    }
+
+    internal fun locationRing() = mesh { drawLocationRing() }
+    internal fun locationDirection() = mesh { drawLocationDirection() }
+    internal fun landingRipple() = mesh {
+        annulus(Vec3.ZERO, 0.025, 0.0235, 16, MeshPalette.cyan.withAlpha(0.50))
+    }
+
+    private fun MeshBuilder.drawLocationRing() {
+        annulus(Vec3(0.0, 0.0015, 0.0), 0.008, 0.0065, 24, MeshPalette.green)
+    }
+
+    private fun MeshBuilder.drawLocationDirection() {
+        triangle(Vec3(0.0, 0.0015, -0.016), Vec3(0.0035, 0.0015, -0.0095),
+            Vec3(-0.0035, 0.0015, -0.0095), MeshPalette.green)
+    }
+
     fun build(tableRadius: Double = 0.40): BaseGeometry {
         val radius = tableRadius
         val rim = arc(radius, 0.0, 360.0, 144, closed = true)
         val cyan = MeshPalette.cyan
         return BaseGeometry(
-            rim = mesh {
-                groundStrip(rim, 0.0, 0.0025, MeshPalette.core.withAlpha(0.90), closed = true)
-                glowStrip(rim, 0.0, 0.009, MeshPalette.core.withAlpha(0.25), closed = true)
-            },
+            rim = rimMesh(rim, closed = true),
             ticks = mesh {
                 for (angle in 0 until 360 step 5) {
                     val start = radius + if (angle % 30 == 0) 0.012 else 0.016
@@ -65,11 +88,8 @@ object BaseMesher {
                     0.0, 0.002, MeshPalette.amber.withAlpha(0.60))
             },
             currentLocation = mesh {
-                val green = MeshPalette.green
-                annulus(Vec3(0.0, 0.0015, 0.0), 0.008, 0.0065, 24, green)
-                triangle(Vec3(0.0, 0.0015, -0.016),
-                    Vec3(0.0035, 0.0015, -0.0095),
-                    Vec3(-0.0035, 0.0015, -0.0095), green)
+                drawLocationRing()
+                drawLocationDirection()
             },
             ripple = mesh {
                 annulus(Vec3.ZERO, 0.025, 0.0235, 32, MeshPalette.green.withAlpha(0.35))

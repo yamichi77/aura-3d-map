@@ -25,9 +25,15 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.platform.LocalSpatialCapabilities
+import androidx.xr.runtime.Session
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
+import io.github.yamichi77.aura3dmaps.diagnostics.PROBE_TAG
+import io.github.yamichi77.aura3dmaps.diagnostics.runMeshProbe
+import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloAreaSource
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloSceneSession
 import io.github.yamichi77.aura3dmaps.location.FakeLocationRepository
 import io.github.yamichi77.aura3dmaps.ui.fallback.PhoneScreen
 import io.github.yamichi77.aura3dmaps.ui.hud.SpatialHud
@@ -36,10 +42,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val XR_FEATURE = "android.software.xr.api.spatial"
 private const val HEAD_TRACKING = "android.permission.HEAD_TRACKING"
+private const val SCENE_UNDERSTANDING = "android.permission.SCENE_UNDERSTANDING_COARSE"
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as Aura3dMapsApplication).container
@@ -68,6 +77,9 @@ class MainActivity : ComponentActivity() {
                     add(Manifest.permission.ACCESS_COARSE_LOCATION)
                 }
                 if (supportsXr && !headGranted) add(HEAD_TRACKING)
+                if (supportsXr && checkSelfPermission(SCENE_UNDERSTANDING) != PackageManager.PERMISSION_GRANTED) {
+                    add(SCENE_UNDERSTANDING)
+                }
             }
             if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
         }
@@ -128,7 +140,7 @@ class MainActivity : ComponentActivity() {
             val previous = controller.state.value
             if (mode != previous.mode) {
                 controller.setMode(mode)
-                banner = mode.takeUnless { previous.hiddenForSpeed }
+                banner = mode.takeIf { it == AppMode.AR && !previous.hiddenForSpeed }
             }
         }
         LaunchedEffect(banner, state.hiddenForSpeed) {
@@ -140,12 +152,11 @@ class MainActivity : ComponentActivity() {
 
         // Compose for XR creates and owns the Activity Session (aura-walk-info/ui/hud/HudScene.kt).
         val session = if (supportsXr) LocalSession.current else null
-        var configured by remember(session, headGranted) { mutableStateOf(false) }
         LaunchedEffect(session, headGranted, owner) {
             if (session == null || !headGranted) return@LaunchedEffect
             owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 try {
-                    configured = container.headPoseSource.configureSpatialTracking(session)
+                    val configured = container.headPoseSource.configureSpatialTracking(session)
                     if (BuildConfig.DEBUG) Log.i("Aura3d", "SPATIAL ${if (configured) "PASS" else "FAIL"}")
                     if (configured) container.headPoseSource.poses(session).collect(controller::updateHeadPose)
                 } catch (error: CancellationException) {
@@ -158,10 +169,44 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (session != null && configured && LocalSpatialCapabilities.current.isSpatialUiEnabled) {
+        if (session != null && LocalSpatialCapabilities.current.isSpatialUiEnabled) {
+            LaunchedEffect(session, owner) {
+                owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { runSpatialScene(session) }
+            }
             SpatialHud(session, state, showNotice, banner, dismissNotice, changeMode)
         } else {
             PhoneScreen(state, showNotice, dismissNotice)
         }
     }
+
+    private suspend fun runSpatialScene(session: Session) {
+        try {
+            if (debug.mode == "meshprobe" || debug.mode == "holotest") {
+                controller.state.map { it.hiddenForSpeed }.distinctUntilChanged().collectLatest { fast ->
+                    if (fast) {
+                        Log.i(PROBE_TAG, "${debug.mode} aborted=FAST")
+                    } else if (debug.mode == "meshprobe") {
+                        runMeshProbe(session, controller.headPose, debug.useVertexColors)
+                    } else {
+                        holoSession(session).run()
+                    }
+                }
+            } else {
+                holoSession(session).run()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.e("Aura3d", "holo scene FAIL: ${error.javaClass.simpleName}", error)
+        }
+    }
+
+    private fun holoSession(session: Session) = HoloSceneSession(
+        session, debug, controller, HoloAreaSource(container.mapAreaRepository) {
+            !assets.list(DemoDataset.TOKYO_DIRECTORY).isNullOrEmpty()
+        }, container.pinCatalog,
+        cachedPosition = {
+            if (locationGranted.value) container.locationRepository.lastKnownPosition() else null
+        },
+    )
 }

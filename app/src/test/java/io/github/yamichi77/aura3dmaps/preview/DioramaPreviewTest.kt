@@ -28,10 +28,19 @@ class DioramaPreviewTest {
         render("holo-rise", 300.0, eye, rise = true)
     }
 
+    @Test
+    fun writesSubstituteTokyoDemoPreviews() {
+        // T4a uses the normal-density synthetic city until T2b provides the Tokyo Station tiles.
+        render("holo-demo-tokyo-300m", 300.0, eye)
+        render("holo-demo-tokyo-600m", 600.0, eye)
+    }
+
     private fun render(name: String, radius: Double, camera: Camera, rise: Boolean = false) {
         val view = DioramaView(center, radius, rotationDegrees = 16.0)
         val (features, pois) = SyntheticCity.generate(center, radius, seed = 77)
         val geometry = DioramaGeometryBuilder.build(features, pois, view)
+        println("$name buildings=${features.buildings.size - geometry.stats.skippedBuildings}/${features.buildings.size} " +
+            "buildingTriangles=${geometry.stats.buildingTriangles}")
         val scene = buildList {
             for (mesh in listOf(base.rim, base.ticks, base.distanceRings, base.projector, base.currentLocation,
                 base.ripple, geometry.grid, geometry.roads, geometry.rails, geometry.water, geometry.parks)) {

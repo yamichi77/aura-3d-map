@@ -23,7 +23,7 @@ class DioramaGeometryTest {
     @Test
     fun assignsMatchingFaceAndEdgeRingsAndFadesTheOutside() {
         val distances = listOf(25.0, 75.0, 125.0, 175.0, 225.0, 293.0)
-        val buildings = distances.mapIndexed { index, east -> square(index.toLong(), east, height = 30.0) }
+        val buildings = distances.mapIndexed { index, east -> square(index.toLong(), east, height = 30.0, width = 10.0) }
         val features = MapFeatures(buildings = buildings + square(90, 303.0, height = 120.0))
         val geometry = DioramaGeometryBuilder.build(features, emptyList(), defaultView.copy(rotationDegrees = 90.0))
         assertEquals(1, geometry.stats.skippedBuildings)
@@ -85,6 +85,7 @@ class DioramaGeometryTest {
         val features = MapFeatures(listOf(longOutline, tiny), listOf(path))
         val close = DioramaGeometryBuilder.build(features, emptyList(), defaultView)
         assertEquals(20, close.stats.buildingFaceTriangles.sum())
+        assertEquals(16, close.stats.buildingEdgeTriangles.sum()) // Four edges per small roof, no glow or corner strips.
         assertEquals(2, close.roads.triangleCount)
         val far = DioramaGeometryBuilder.build(features, emptyList(), defaultView.copy(radiusMeters = 600.0))
         assertEquals(10, far.stats.buildingFaceTriangles.sum())
@@ -131,6 +132,7 @@ class DioramaGeometryTest {
         assertSameGeometry(result, samples.last())
 
         val kept = features.buildings.size - stats.skippedBuildings
+        assertTrue("keep more buildings than the original per-building detail allowed", kept > 872)
         val top = features.buildings.map { building ->
             val outline = building.outline.map { GeoMath.toEnu(center, it).let { enu -> Vec2(enu.east, -enu.north) } }
             val height = building.heightMeters ?: building.levels!! * 3.2
