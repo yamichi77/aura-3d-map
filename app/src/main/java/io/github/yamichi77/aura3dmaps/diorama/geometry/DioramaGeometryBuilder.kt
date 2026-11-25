@@ -6,6 +6,8 @@ import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.RoadClass
 import io.github.yamichi77.aura3dmaps.geo.Enu
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 
 data class GeometryBudget(
@@ -32,6 +34,8 @@ data class GeometryStats(
     val gridTriangles: Int,
     val pinTriangles: Int,
     val skippedBuildings: Int,
+    val buildingsInRange: Int,
+    val drawnBuildings: Int,
     val budgetSkippedPins: Int,
     val buildMillis: Double,
 ) {
@@ -62,17 +66,26 @@ object DioramaGeometryBuilder {
         val start = System.nanoTime()
         val projection = DioramaProjection(view)
         val faces = List(BUILDING_RING_COUNT) { MeshBuilder() }
-        val edges = List(BUILDING_RING_COUNT) { MeshBuilder() }
+        val edges = List(BUILDING_RING_COUNT) { MeshBuilder(maxGroundRadius = view.tableRadius) }
         val roofHeights = mutableMapOf<Long, Double>()
         var buildingBudget = budget.buildingTriangles
-        val buildings = features.buildings.mapNotNull { buildingCandidate(it, projection) }
+        val inRange = features.buildings.mapNotNull { buildingInRange(it, projection) }
+        val heightScale = heightScale(inRange, projection)
+        val buildings = inRange.filter { view.radiusMeters < 600 || it.originalArea >= 20 }
             .sortedWith(compareByDescending<Building> { it.score }.thenBy { it.id })
+        val faceOpacity = faceOpacity(buildings, projection, heightScale)
+        var drawnBuildings = 0
         for (building in buildings) {
-            if (building.triangles > buildingBudget) break
-            buildingBudget -= building.triangles
+            val top = projection.tableHeight(building.height, heightScale)
+            val bottom = projection.tableHeight(building.minHeight, heightScale).coerceAtMost(top)
+            val verticalEdges = building.detailed && top - bottom >= 0.04
+            val triangles = building.triangleCount(verticalEdges)
+            if (triangles > buildingBudget) break
+            buildingBudget -= triangles
             val ring = projection.ring(building.distance)
-            building.addTo(faces[ring], edges[ring])
-            roofHeights[building.id] = building.top
+            building.addTo(faces[ring], edges[ring], bottom, top, verticalEdges, faceOpacity)
+            roofHeights[building.id] = top
+            drawnBuildings++
         }
 
         // Reserve the sparse reference grid first, then preserve land and water under dense street data.
@@ -92,84 +105,151 @@ object DioramaGeometryBuilder {
             roads.triangleCount, rails.triangleCount, water.triangleCount, parks.triangleCount,
             grid.triangleCount,
             pins.pins.sumOf { it.stemMesh.triangleCount + it.headMesh.triangleCount },
-            features.buildings.size - roofHeights.size,
+            features.buildings.size - drawnBuildings,
+            inRange.size,
+            drawnBuildings,
             pins.omittedCount,
             (System.nanoTime() - start) / 1_000_000.0,
         )
         return DioramaGeometry(buildingFaces, buildingEdges, roads, rails, water, parks, grid, pins.pins, stats)
     }
 
-    private data class Building(
+    private class BuildingOutline(val points: List<Vec2>, val edgeMask: BooleanArray? = null) {
+        val edgeCount = edgeMask?.count { it } ?: points.size
+        fun hasCorner(index: Int) = edgeMask == null ||
+            (edgeMask[index] && edgeMask[(index + points.lastIndex) % points.size])
+
+        val perimeter = points.indices.sumOf { index ->
+            if (edgeMask?.get(index) == false) 0.0
+            else (points[index] - points[(index + 1) % points.size]).length()
+        }
+    }
+
+    private class Building(
         val id: Long,
-        val outlines: List<List<Vec2>>,
+        val outlines: List<BuildingOutline>,
         val distance: Double,
-        val score: Double,
-        val bottom: Double,
-        val top: Double,
+        val originalArea: Double,
+        val height: Double,
+        val minHeight: Double,
         val fade: Double,
-        val highRoof: Boolean,
         val detailed: Boolean,
     ) {
-        private val verticalEdges = detailed && top - bottom >= 0.04
-        private val trianglesPerCorner = 5 + (if (detailed) 4 else 0) + (if (verticalEdges) 4 else 0)
-        val triangles = outlines.sumOf { it.size * trianglesPerCorner - 2 }
+        val score = originalArea * height
 
-        fun addTo(faces: MeshBuilder, edges: MeshBuilder) {
+        fun triangleCount(verticalEdges: Boolean) = outlines.sumOf { outline ->
+            val roofFill = outline.points.size - 2
+            val wallsAndRoofLines = outline.edgeCount * (if (detailed) 8 else 4)
+            val corners = if (verticalEdges) outline.points.indices.count(outline::hasCorner) * 4 else 0
+            roofFill + wallsAndRoofLines + corners
+        }
+
+        fun addTo(
+            faces: MeshBuilder, edges: MeshBuilder, bottom: Double, top: Double,
+            verticalEdges: Boolean, faceOpacity: Double,
+        ) {
             val cyan = MeshPalette.cyan
-            val core = if (highRoof) MeshPalette.highRoof else MeshPalette.core
+            val core = if (height >= 100) MeshPalette.highRoof else MeshPalette.core
+            val fill = fade * faceOpacity
+            // Keep the roof silhouette above the fill and turn down overlapping corner lines first.
+            val roofLine = fade * (0.70 + 0.30 * faceOpacity)
+            val detail = fade * (0.28 + 0.72 * faceOpacity)
             for (outline in outlines) {
-                faces.extrude(outline, bottom, top,
-                    cyan.withAlpha(0.06 * fade), cyan.withAlpha(0.28 * fade), cyan.withAlpha(0.15 * fade))
-                edges.groundStrip(outline, top, 0.002, core.withAlpha(0.90 * fade), closed = true)
-                if (detailed) edges.glowStrip(outline, top, 0.005, core.withAlpha(0.25 * fade), closed = true)
+                val points = outline.points
+                faces.extrude(points, bottom, top,
+                    cyan.withAlpha(0.06 * fill), cyan.withAlpha(0.28 * fill), cyan.withAlpha(0.15 * fill),
+                    wallEdges = outline.edgeMask)
+                edges.groundStrip(points, top, 0.002, core.withAlpha(0.90 * roofLine),
+                    closed = true, edgeMask = outline.edgeMask)
+                if (detailed) edges.glowStrip(points, top, 0.005, core.withAlpha(0.25 * detail),
+                    closed = true, edgeMask = outline.edgeMask)
                 if (verticalEdges) {
-                    val color = cyan.withAlpha(0.55 * fade)
-                    for (point in outline) edges.crossStrip(point.atHeight(bottom), point.atHeight(top), 0.0015,
-                        color, color)
+                    val color = cyan.withAlpha(0.55 * detail)
+                    for ((index, point) in points.withIndex()) {
+                        if (outline.hasCorner(index)) {
+                            edges.crossStrip(point.atHeight(bottom), point.atHeight(top), 0.0015, color, color)
+                        }
+                    }
                 }
             }
         }
     }
 
-    private fun buildingCandidate(feature: BuildingFeature, projection: DioramaProjection): Building? {
+    private fun heightScale(buildings: List<Building>, projection: DioramaProjection): Double {
+        if (buildings.isEmpty()) return 1.0
+        val heights = buildings.map(Building::height).sorted()
+        val p90 = heights[ceil(0.9 * heights.size).toInt() - 1]
+        val unscaledHeight = p90 * projection.scale * projection.verticalExaggeration
+        return if (unscaledHeight > 0.08) 0.08 / unscaledHeight else 1.0
+    }
+
+    private fun faceOpacity(
+        buildings: List<Building>, projection: DioramaProjection, heightScale: Double,
+    ): Double {
+        // Roof area and exposed wall area estimate how much translucent geometry can overlap.
+        val faceArea = buildings.sumOf { building ->
+            val height = projection.tableHeight(building.height, heightScale) -
+                projection.tableHeight(building.minHeight, heightScale)
+            building.outlines.sumOf { outline ->
+                PolygonMath.area(outline.points) + outline.perimeter * height.coerceAtLeast(0.0)
+            }
+        }
+        val density = faceArea / (Math.PI * projection.view.tableRadius * projection.view.tableRadius)
+        return 1 / (1 + (density - 0.30).coerceAtLeast(0.0))
+    }
+
+    private fun buildingInRange(feature: BuildingFeature, projection: DioramaProjection): Building? {
         val radius = projection.view.radiusMeters
         val original = PolygonMath.removeDuplicates(feature.outline.map(projection::mapPoint))
         if (original.size < 3) return null
+        if (original.all { it.x > radius } || original.all { it.x < -radius } ||
+            original.all { it.y > radius } || original.all { it.y < -radius }) return null
         val area = PolygonMath.area(original)
-        if (area <= PolygonMath.EPSILON || (radius >= 600 && area < 20)) return null
-        val distance = PolygonMath.centroid(original).length()
-        if (distance > radius + 1e-8) return null
-        val simplified = if (original.size > 12) PolygonMath.simplifyRing(original, 0.6) else original
-        val outlines = tableOutlines(simplified, projection)
+        if (area <= PolygonMath.EPSILON) return null
+        val inradius = radius * cos(Math.PI / 64)
+        val outlines = if (original.all { it.dot(it) <= inradius * inradius }) {
+            val simplified = if (original.size > 12) PolygonMath.simplifyRing(original, 0.6) else original
+            listOf(BuildingOutline(toTable(simplified, projection)))
+        } else {
+            PolygonMath.clipPolygonToCircle(original, radius).map { polygon ->
+                val outline = PolygonMath.counterClockwise(polygon)
+                val edgeMask = BooleanArray(outline.size) { index ->
+                    PolygonMath.followsOutline(outline[index], outline[(index + 1) % outline.size], original)
+                }
+                BuildingOutline(toTable(outline, projection), edgeMask)
+            }
+        }
         if (outlines.isEmpty()) return null
+        val distance = PolygonMath.centroid(original).length()
         val height = feature.heightMeters ?: feature.levels?.times(3.2)
             ?: (8 + Math.floorMod(feature.id, 7L)).toDouble()
-        val top = projection.tableHeight(height)
-        val bottom = projection.tableHeight(feature.minHeightMeters ?: 0.0).coerceAtMost(top)
         val fade = 1 - 0.8 * ((distance / radius - 0.85) / 0.15).coerceIn(0.0, 1.0)
         // Leave walls, roof fill and the bright outline on tiny footprints. The glow
         // and crossed corners are most legible on station-sized footprints and towers.
         val detailArea = if (height >= 100.0) 30.0 else 80.0
         val detailed = !feature.name.isNullOrBlank() || area >= detailArea
-        return Building(feature.id, outlines, distance, area * height, bottom, top,
-            fade, height >= 100, detailed)
+        return Building(feature.id, outlines, distance, area, height, feature.minHeightMeters ?: 0.0,
+            fade, detailed)
     }
+
+    private fun toTable(outline: List<Vec2>, projection: DioramaProjection): List<Vec2> =
+        PolygonMath.counterClockwise(outline).map { it * projection.scale }
 
     private fun tableOutlines(outline: List<Vec2>, projection: DioramaProjection): List<List<Vec2>> {
         if (outline.size < 3) return emptyList()
         val radius = projection.view.radiusMeters
         // The 64-gon is inscribed, so these points are inside all its edges.
-        val inradius = radius * kotlin.math.cos(Math.PI / 64)
+        val inradius = radius * cos(Math.PI / 64)
         val outlines = if (outline.any { it.dot(it) > inradius * inradius }) {
             PolygonMath.clipPolygonToCircle(outline, radius)
         } else listOf(outline)
-        return outlines.map { PolygonMath.counterClockwise(it).map { point -> point * projection.scale } }
+        return outlines.map { toTable(it, projection) }
     }
 
     private fun areas(
         features: MapFeatures, kind: AreaKind, projection: DioramaProjection, limit: Int,
     ): MeshData {
-        val builder = MeshBuilder(limit)
+        val builder = MeshBuilder(limit, projection.view.tableRadius)
         val water = kind == AreaKind.WATER
         val color = if (water) MeshPalette.water else MeshPalette.green
         for (area in features.areas) {
@@ -186,7 +266,7 @@ object DioramaGeometryBuilder {
     }
 
     private fun roads(features: MapFeatures, projection: DioramaProjection, limit: Int): MeshData {
-        val builder = MeshBuilder(limit)
+        val builder = MeshBuilder(limit, projection.view.tableRadius)
         for (kind in RoadClass.entries) {
             if (kind == RoadClass.PATH && projection.view.radiusMeters >= 600) continue
             val (width, alpha) = when (kind) {
@@ -208,7 +288,7 @@ object DioramaGeometryBuilder {
     }
 
     private fun rails(features: MapFeatures, projection: DioramaProjection, limit: Int): MeshData {
-        val builder = MeshBuilder(limit)
+        val builder = MeshBuilder(limit, projection.view.tableRadius)
         val color = MeshPalette.amber.withAlpha(0.45)
         for (rail in features.rails) {
             if (!builder.fits(2)) break
@@ -221,7 +301,7 @@ object DioramaGeometryBuilder {
     }
 
     private fun grid(projection: DioramaProjection, limit: Int): MeshData {
-        val builder = MeshBuilder(limit)
+        val builder = MeshBuilder(limit, projection.view.tableRadius)
         val size = projection.view.radiusMeters
         val steps = floor(size / 50).toInt()
         val color = MeshPalette.cyan.withAlpha(0.08)

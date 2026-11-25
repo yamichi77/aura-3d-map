@@ -74,11 +74,25 @@ object PreviewRenderer {
 
     fun writePng(
         file: File, draws: List<Draw>, camera: Camera, width: Int = 1600, height: Int = 1000,
-    ) {
+    ): BufferedImage {
         val raster = Raster(width, height, camera)
         for (draw in draws) raster.draw(draw)
+        val image = raster.image()
         file.parentFile?.mkdirs()
-        check(ImageIO.write(raster.image(), "png", file))
+        check(ImageIO.write(image, "png", file))
+        return image
+    }
+
+    fun saturatedPixelFraction(image: BufferedImage): Double {
+        val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+        // Rec.709 luminance weights applied to the renderer's normalized additive RGB.
+        val brightPixels = pixels.count { pixel ->
+            val red = pixel ushr 16 and 255
+            val green = pixel ushr 8 and 255
+            val blue = pixel and 255
+            2126 * red + 7152 * green + 722 * blue > 0.92 * 255 * 10_000
+        }
+        return brightPixels.toDouble() / pixels.size
     }
 
 

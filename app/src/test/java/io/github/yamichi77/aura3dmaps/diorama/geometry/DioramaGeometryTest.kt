@@ -10,6 +10,7 @@ import io.github.yamichi77.aura3dmaps.data.model.RoadClass
 import io.github.yamichi77.aura3dmaps.data.model.RoadFeature
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import kotlin.math.abs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,14 +51,15 @@ class DioramaGeometryTest {
         val features = MapFeatures(buildings)
         val geometry = DioramaGeometryBuilder.build(features, pois, defaultView)
         val projection = DioramaProjection(defaultView)
+        val heightScale = 0.08 / projection.tableHeight(150.0)
         val highRoof = geometry.buildingEdges.first()
         assertEquals(0xF4 / 255f, highRoof.colors[0], 1e-6f)
         assertTrue(highRoof.colors.filterIndexed { index, _ -> index % 4 == 3 }.contains(0.25f))
-        assertEquals(projection.tableHeight(5.0), geometry.buildingFaces.first().bounds().min.y, 1e-8)
+        assertEquals(projection.tableHeight(5.0, heightScale), geometry.buildingFaces.first().bounds().min.y, 1e-8)
         val pins = geometry.pins.associateBy { it.id }
-        assertEquals(0.30, pins.getValue("7").base.y, 1e-12)
-        assertEquals(projection.tableHeight(8 * 3.2), pins.getValue("11").base.y, 1e-12)
-        assertEquals(projection.tableHeight(11.0), pins.getValue("17").base.y, 1e-12)
+        assertEquals(0.08, pins.getValue("7").base.y, 1e-12)
+        assertEquals(projection.tableHeight(8 * 3.2, heightScale), pins.getValue("11").base.y, 1e-12)
+        assertEquals(projection.tableHeight(11.0, heightScale), pins.getValue("17").base.y, 1e-12)
         assertEquals(0.001, pins.getValue("ground").base.y, 1e-12)
         val pin = pins.getValue("7")
         assertEquals(0.05, pin.head.y - pin.base.y, 1e-12)
@@ -68,7 +70,45 @@ class DioramaGeometryTest {
 
         val tight = DioramaGeometryBuilder.build(features, pois, defaultView, GeometryBudget(buildingTriangles = 50))
         assertEquals(2, tight.stats.skippedBuildings)
+        assertEquals(3, tight.stats.buildingsInRange)
+        assertEquals(1, tight.stats.drawnBuildings)
+        assertEquals(0.08, tight.pins.first { it.id == "7" }.base.y, 1e-12)
         assertEquals(0.001, tight.pins.first { it.id == "11" }.base.y, 1e-12)
+    }
+
+    @Test
+    fun adaptsToTheNinetiethPercentileAndCapsTheTallestRoof() {
+        val buildings = (1L..9L).map { square(it, it * 20.0, height = it * 20.0) } +
+            square(10, 220.0, height = 2000.0)
+        val outside = square(11, 400.0, height = 5000.0)
+        val pois = buildings.map { poi(it.id.toString(), it.outline.first(), buildingId = it.id) }
+        val geometry = DioramaGeometryBuilder.build(MapFeatures(buildings + outside), pois, defaultView)
+        val heights = geometry.pins.map { it.base.y }.sorted()
+        assertEquals(10, heights.size)
+        assertEquals(0.08 * 8 / 9, heights[7], 1e-12)
+        assertEquals(0.08, heights[8], 1e-12)
+        assertEquals(0.25, heights.last(), 1e-12)
+    }
+
+    @Test
+    fun drawsAnOverlappingBuildingWithAnOutsideCenterWithoutWallsAlongTheCut() {
+        val overlapping = square(1, 306.0, height = 60.0, width = 20.0)
+        val outside = square(2, 320.0, height = 60.0, width = 20.0)
+        val geometry = DioramaGeometryBuilder.build(MapFeatures(listOf(overlapping, outside)), emptyList(), defaultView)
+        assertEquals(1, geometry.stats.buildingsInRange)
+        assertEquals(1, geometry.stats.drawnBuildings)
+        val faces = geometry.buildingFaces.last()
+        val scale = DioramaProjection(defaultView).scale
+        val walls = faces.indices.toList().chunked(3).filter { triangle ->
+            triangle.map { faces.positions[it * 3 + 1] }.distinct().size > 1
+        }
+        assertEquals(6, walls.size)
+        for (wall in walls) {
+            assertTrue(wall.all { abs(faces.positions[it * 3] - 296 * scale) < 1e-7 } ||
+                wall.all { abs(faces.positions[it * 3 + 2] - 10 * scale) < 1e-7 } ||
+                wall.all { abs(faces.positions[it * 3 + 2] + 10 * scale) < 1e-7 })
+        }
+        assertTrue(faces.triangleCount > walls.size)
     }
 
     @Test
@@ -90,6 +130,8 @@ class DioramaGeometryTest {
         val far = DioramaGeometryBuilder.build(features, emptyList(), defaultView.copy(radiusMeters = 600.0))
         assertEquals(10, far.stats.buildingFaceTriangles.sum())
         assertEquals(1, far.stats.skippedBuildings)
+        assertEquals(2, far.stats.buildingsInRange)
+        assertEquals(1, far.stats.drawnBuildings)
         assertEquals(0, far.roads.triangleCount)
     }
 
@@ -116,7 +158,7 @@ class DioramaGeometryTest {
     }
 
     @Test
-    fun denseCityStaysInBoundsAndKeepsTheLargestBuildingsDeterministically() {
+    fun denseCityStaysInBoundsAndRendersDeterministically() {
         val (features, pois) = SyntheticCity.generate(center, 300.0, 77, SyntheticCity.Density.DENSE)
         assertTrue(features.buildings.size >= 5_000)
         assertEquals(features to pois, SyntheticCity.generate(center, 300.0, 77, SyntheticCity.Density.DENSE))
@@ -131,17 +173,8 @@ class DioramaGeometryTest {
         assertMeshBounds(result)
         assertSameGeometry(result, samples.last())
 
-        val kept = features.buildings.size - stats.skippedBuildings
+        val kept = stats.drawnBuildings
         assertTrue("keep more buildings than the original per-building detail allowed", kept > 872)
-        val top = features.buildings.map { building ->
-            val outline = building.outline.map { GeoMath.toEnu(center, it).let { enu -> Vec2(enu.east, -enu.north) } }
-            val height = building.heightMeters ?: building.levels!! * 3.2
-            Triple(building, PolygonMath.centroid(outline).length(), PolygonMath.area(outline) * height)
-        }.filter { it.second <= defaultView.radiusMeters }
-            .sortedWith(compareByDescending<Triple<BuildingFeature, Double, Double>> { it.third }.thenBy { it.first.id })
-            .take(kept).map { it.first }
-        val highestScoresOnly = DioramaGeometryBuilder.build(features.copy(buildings = top), pois, defaultView)
-        assertSameGeometry(highestScoresOnly, result)
 
         val times = samples.map { it.stats.buildMillis }.sorted()
         println("DENSE input=${features.buildings.size} kept=$kept skipped=${stats.skippedBuildings} " +
@@ -168,10 +201,10 @@ class DioramaGeometryTest {
     }
 
     private fun assertMeshBounds(geometry: DioramaGeometry) {
-        for (mesh in mapMeshes(geometry)) assertBounds(mesh, Vec3.ZERO, 0.30)
+        for (mesh in mapMeshes(geometry)) assertBounds(mesh, Vec3.ZERO, 0.25)
         for (pin in geometry.pins) {
-            assertBounds(pin.stemMesh, Vec3.ZERO, 0.35)
-            assertBounds(pin.headMesh, pin.head, 0.359)
+            assertBounds(pin.stemMesh, Vec3.ZERO, 0.30)
+            assertBounds(pin.headMesh, pin.head, 0.309)
         }
     }
 

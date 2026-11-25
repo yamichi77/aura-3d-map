@@ -24,12 +24,12 @@ class DioramaProjectionTest {
 
     @Test
     fun interpolatesVerticalScaleAndCapsHeight() {
-        for ((radius, exaggeration) in listOf(150.0 to 1.0, 225.0 to 1.3, 300.0 to 1.6,
-            450.0 to 2.0, 600.0 to 2.4)) {
+        for ((radius, exaggeration) in listOf(150.0 to 1.0, 225.0 to 1.0, 300.0 to 1.0,
+            450.0 to 1.2, 600.0 to 1.4)) {
             val projection = DioramaProjection(DioramaView(center, radius, 0.0))
             assertEquals(exaggeration, projection.verticalExaggeration, 1e-12)
             assertEquals(10 * 0.4 / radius * exaggeration, projection.tableHeight(10.0), 1e-12)
-            assertEquals(0.30, projection.tableHeight(10_000.0), 0.0)
+            assertEquals(0.25, projection.tableHeight(10_000.0), 0.0)
             assertEquals(0.0, projection.tableHeight(-10.0), 0.0)
         }
     }

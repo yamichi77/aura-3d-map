@@ -19,6 +19,9 @@ import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer.Camera
 import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer.Draw
 import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer.Transform
 import java.io.File
+import java.util.Locale
+import kotlin.math.hypot
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DioramaPreviewTest {
@@ -31,7 +34,7 @@ class DioramaPreviewTest {
     @Test
     fun writesDioramaPreviews() {
         render("holo-300m", 300.0, eye)
-        render("holo-600m", 600.0, eye)
+        render("holo-600m", 600.0, eye, verifySaturation = true)
         render("holo-150m", 150.0, eye)
         render("holo-top", 300.0, top)
         render("holo-rise", 300.0, eye, rise = true)
@@ -50,28 +53,33 @@ class DioramaPreviewTest {
             val features = TileMath.tilesCovering(DemoDataset.TOKYO_CENTER, radius * 1.3, 14)
                 .fold(MapFeatures()) { all, key -> all + tiles.tile(key, demo = true).features }
             render("holo-demo-tokyo-${radius.toInt()}m", radius, eye, data = features to features.pois,
-                at = DemoDataset.TOKYO_CENTER, rotation = 0.0)
+                at = DemoDataset.TOKYO_CENTER, rotation = 0.0, verifySaturation = true)
         }
     }
 
     private fun render(
         name: String, radius: Double, camera: Camera, rise: Boolean = false,
         data: Pair<MapFeatures, List<Poi>>? = null, at: LatLng = center, rotation: Double = 16.0,
+        verifySaturation: Boolean = false,
     ) {
         val view = DioramaView(at, radius, rotationDegrees = rotation)
         val (features, pois) = data ?: SyntheticCity.generate(center, radius, seed = 77)
         val geometry = DioramaGeometryBuilder.build(features, pois, view)
-        println("$name buildings=${features.buildings.size - geometry.stats.skippedBuildings}/${features.buildings.size} " +
-            "buildingTriangles=${geometry.stats.buildingTriangles}")
-        val scene = buildList {
+        val baseDraws = buildList {
             for (mesh in listOf(base.rim, base.ticks, base.distanceRings, base.projector, base.currentLocation,
-                base.ripple, geometry.grid, geometry.roads, geometry.rails, geometry.water, geometry.parks)) {
+                base.ripple)) {
                 add(Draw(mesh))
             }
+        }
+        val mapDraws = listOf(geometry.grid, geometry.roads, geometry.rails, geometry.water, geometry.parks)
+            .map { Draw(it) }
+        val effects = buildList {
             add(Draw(base.northMarker, Transform.yaw(view.rotationDegrees)))
             add(Draw(base.outerDash, Transform.yaw(5.0)))
             add(Draw(base.sweep, Transform.yaw(if (rise) 224.0 else 301.0)))
             if (rise) add(Draw(base.loadingArc))
+        }
+        val cityDraws = buildList {
             for (ring in geometry.buildingFaces.indices) {
                 val scale = when {
                     !rise || ring <= 2 -> 1.0
@@ -88,6 +96,27 @@ class DioramaPreviewTest {
                 add(Draw(pin.headMesh, Transform.yaw(18.0 + 23 * index, pin.head)))
             }
         }
-        PreviewRenderer.writePng(File(directory, "$name.png"), scene, camera)
+        val draws = baseDraws + mapDraws + effects + cityDraws
+        val rendered = PreviewRenderer.writePng(File(directory, "$name.png"), draws, camera)
+        val saturation = PreviewRenderer.saturatedPixelFraction(rendered)
+        val stats = geometry.stats
+        println(String.format(Locale.ROOT, "%s buildings=%d/%d (drawn/in range) buildingTriangles=%d saturated=%.6f%%",
+            name, stats.drawnBuildings, stats.buildingsInRange, stats.buildingTriangles, 100 * saturation))
+        if (verifySaturation) assertTrue("$name saturated pixel fraction: $saturation", saturation < 0.03)
+        if (data != null) {
+            for (draw in mapDraws + cityDraws) {
+                val positions = draw.mesh.positions
+                for (i in positions.indices step 3) {
+                    val point = draw.transform.apply(positions[i].toDouble(), positions[i + 1].toDouble(),
+                        positions[i + 2].toDouble())
+                    assertTrue("$name vertex outside the table: $point",
+                        hypot(point.x, point.z) <= view.tableRadius + 0.001)
+                }
+            }
+            if (radius == 300.0) {
+                assertTrue("$name buildings drawn: ${stats.drawnBuildings}/${stats.buildingsInRange}",
+                    stats.buildingsInRange > 0 && stats.drawnBuildings >= 0.8 * stats.buildingsInRange)
+            }
+        }
     }
 }
