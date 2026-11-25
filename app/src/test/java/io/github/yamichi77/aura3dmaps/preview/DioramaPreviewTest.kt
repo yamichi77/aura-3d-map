@@ -1,6 +1,15 @@
 package io.github.yamichi77.aura3dmaps.preview
 
+import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.demo.SyntheticCity
+import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
+import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileRepository
+import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileTransport
+import io.github.yamichi77.aura3dmaps.geo.TileMath
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import io.github.yamichi77.aura3dmaps.diorama.geometry.BaseMesher
 import io.github.yamichi77.aura3dmaps.diorama.geometry.DioramaGeometryBuilder
 import io.github.yamichi77.aura3dmaps.diorama.geometry.DioramaView
@@ -28,16 +37,29 @@ class DioramaPreviewTest {
         render("holo-rise", 300.0, eye, rise = true)
     }
 
+    @get:Rule val temporary = TemporaryFolder()
+
     @Test
-    fun writesSubstituteTokyoDemoPreviews() {
-        // T4a uses the normal-density synthetic city until T2b provides the Tokyo Station tiles.
-        render("holo-demo-tokyo-300m", 300.0, eye)
-        render("holo-demo-tokyo-600m", 600.0, eye)
+    fun writesTokyoDemoPreviews() = runBlocking {
+        // Real OSM data bundled by T2b (OpenFreeMap vector tiles around Tokyo Station, a public place).
+        val assets = File("src/main/assets")
+        val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
+        val tiles = VectorTileRepository(temporary.root, "test", isOnline = { false }, demoDataset = dataset,
+            transport = VectorTileTransport { _, _ -> error("Demo tiles must load offline") })
+        for (radius in listOf(300.0, 600.0)) {
+            val features = TileMath.tilesCovering(DemoDataset.TOKYO_CENTER, radius * 1.3, 14)
+                .fold(MapFeatures()) { all, key -> all + tiles.tile(key, demo = true).features }
+            render("holo-demo-tokyo-${radius.toInt()}m", radius, eye, data = features to features.pois,
+                at = DemoDataset.TOKYO_CENTER, rotation = 0.0)
+        }
     }
 
-    private fun render(name: String, radius: Double, camera: Camera, rise: Boolean = false) {
-        val view = DioramaView(center, radius, rotationDegrees = 16.0)
-        val (features, pois) = SyntheticCity.generate(center, radius, seed = 77)
+    private fun render(
+        name: String, radius: Double, camera: Camera, rise: Boolean = false,
+        data: Pair<MapFeatures, List<Poi>>? = null, at: LatLng = center, rotation: Double = 16.0,
+    ) {
+        val view = DioramaView(at, radius, rotationDegrees = rotation)
+        val (features, pois) = data ?: SyntheticCity.generate(center, radius, seed = 77)
         val geometry = DioramaGeometryBuilder.build(features, pois, view)
         println("$name buildings=${features.buildings.size - geometry.stats.skippedBuildings}/${features.buildings.size} " +
             "buildingTriangles=${geometry.stats.buildingTriangles}")
