@@ -13,6 +13,7 @@ T5 の計算結果を、AURA の空間に実空間ピンとして出し、つま
 - T2 の `PoiAreaRepository`（2km + 遠くの 10km）と `PinCatalog`、`ElevationRepository`（T5 の `GroundElevation` につなぐ）、T5 の `NorthResolver`・`ElevationModel`・`ArProjection`・`PinDeclutter`・`ArSafety` を1本の流れにする
 - 投影と間引きは、位置が 5m 以上動いた・北の向きが 1° 以上変わった・ピンの一覧が変わった・選んだピンが変わったときだけ（最大 2Hz、`Dispatchers.Default`）。ロックオンは頭の姿勢から 30Hz
 - AR のときは全部のピン。HOLO のときは「実空間ピン ON」のピン（自分のピン・取り込み・OSM で ON にした最大 3 つ）だけ
+- T5 から引き継いだこと: 位置の `Location.mslAltitudeMeters`（GPS の海抜高度）を `ElevationModel` に渡す。T5 の `NorthSource.DEMO` に合わせて T1 の `NorthStatus` に `Demo` を足し、ドックに `方位 デモ` を出す（今はデモのときも `Unset` になっている）
 
 ### 2. ピンの札（`ar/scene/ArPinLayer.kt`、`ar/scene/PinBillboardPanel.kt`、UI.md §4.1・§4.2）
 
