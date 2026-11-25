@@ -1,0 +1,340 @@
+# aura-3d-maps 計画
+
+作成日: 2026-11-25（設計: Opus / 実装: Sol）
+
+XREAL AURA（Android XR の有線XRグラス）で動く 3D マップ。2つのモードを切り替えて使う。
+
+| モード | 何をするか |
+|---|---|
+| **ホロマップ（HOLO）** — 機能1 | SF 映画のホログラムのテーブルのように、街のジオラマを目の前に浮かべる。ピンをつまむと情報が出る。つまんで動かすと別の場所を見られる。ジオラマにピンを立てると、現実の空間のその場所にもピンが立つ |
+| **実空間ピン（AR）** — 機能2 | 現実の空間の、建物があるおおよその方向と高さにピンを立てる。位置と高さ（地形の標高と建物の高さ、あれば）を使う。つまむと情報が出る |
+
+見た目の詳細は [UI.md](UI.md)。HUD の部品（丸い量子ボタン、細い線と文字だけの表示）は aura-walk-info にそろえ、ジオラマは「魅せる」を優先して SF 全開にする（2026-11-25 ユーザー指示）。
+
+---
+
+## 1. 前提（aura-walk-info の実機調査から引き継ぐ事実）
+
+aura-walk-info（`C:\Users\<ユーザー名>\Desktop\Projects\aura-walk-info`）の `docs/device-capabilities.md` で、同じ AURA で確かめたこと。
+
+| 項目 | 事実 | このアプリへの影響 |
+|---|---|---|
+| 表示 | 光学シースルーの加法表示。**黒は透明**。対角 70°（およそ水平 61° × 垂直 41°）、72Hz | 背景を塗らない。明るい線と半透明の面で描く。SF のホログラムと相性がよい |
+| 操作 | 手を伸ばして**つまむ操作**が、パネル（`SpatialPanel` / `PanelEntity`）の中の Compose の `clickable` とドラッグに届く。パックのタッチパッドはアプリに届かない | 操作はすべてハンドトラッキングのつまむ操作で行う |
+| 頭の追跡 | `ArDevice` の姿勢が取れる。**トラベルモードがオンだと位置を追わない**（回転だけ）。オフなら空間に固定できる | ジオラマは空間に置く。トラベルモードでも回転には追従して破綻しないこと |
+| 空間の表示 | `ActivitySpace` と `AnchorSpace` に置いた `MeshEntity`（`CustomMesh`）と `PanelEntity` が見えた。4m・10m・60m で確認 | ジオラマも実空間ピンも SceneCore のエンティティで描く |
+| 線の見え方 | 細すぎる線は見えない（39m 先で視角 0.05° は見えず、0.3° 以上で見えた） | 線の見かけの太さに下限を設ける（UI.md） |
+| パネルの作成 | パネルを作る・作り直すとメインスレッドが 40〜80ms 止まりカクつく | パネルは最初に作って隠し、使い回す（プール）。毎フレーム作らない |
+| 北の向き | パックの方位センサーはパックの向きで頭の向きではない。VPS（Geospatial）は屋外で `TIMEOUT` の例あり。「GPS の進行方向 − 頭の yaw」の推定（walk-info の T29）は歩き始めて約 98 秒で求まり、不確かさ 8° | 方位は VPS → 手動の方位合わせ → 歩行からの推定、の順で使う（§6.2） |
+| 位置 | Google Play services と Fused Location がある。Geocoder がある。屋外の精度の中央値 7.5m | 位置は Fused。住所は Geocoder |
+| 通信 | セルラーなし（Wi-Fi かテザリング） | 地図データはキャッシュし、オフラインでも読み込み済みの範囲は見られるようにする。デモ用のデータを同梱する |
+| adb | USB は切れやすい。ワイヤレスデバッグで安定（今は接続済み） | 実機の確認はワイヤレスデバッグで行う |
+
+SceneCore 1.1.0-alpha02 で使える API（同梱バイナリで確認、2026-11-25）:
+- `CustomMesh` / `MeshBuffer` / `MeshEntity`。頂点属性に `POSITION`・`NORMAL`・`COLOR`・`UV0`。トポロジは `TRIANGLES` と `TRIANGLE_STRIP`（線のプリミティブは無いので、線は細い帯の三角形で描く）
+- `KhronosUnlitMaterial`（`AlphaMode.BLEND`、色係数、テクスチャ）
+- `Entity.setScale(Vector3)`（軸ごとのスケール）、`setAlpha`、`setEnabled`、`setPose`
+- `InteractableComponent`（入力イベントにレイの原点と向きが入る）。`MeshEntity` に付けて届くかは**未確認**（§10 の自己診断で確かめる）
+- `PanelEntity.create(session, view, FloatSize2d, name, pose, parent)`
+
+**未確認（推測で決めない。自己診断と受け入れで確かめる）**: `COLOR` 頂点属性が無照明の素材で色に反映されるか、数万三角形のメッシュの描画負荷、`MeshEntity` への `InteractableComponent`、水平に寝かせたパネルでつまんで動かす操作。
+
+---
+
+## 2. 全体構成
+
+### 2.1 画面の層
+
+| 層 | 置き方 | 中身 |
+|---|---|---|
+| モードドック | 頭に追従（`Subspace` + `FollowTarget.view`）。左下（左 22°・下 14°） | `HOLO` / `AR` の切り替え、状態（位置・方位・データ）、AR の操作 |
+| ホロテーブル | 空間に固定（`ActivitySpace`）。開いたときの頭の前方 | ジオラマ、テーブル上のピンと名前、操作盤（コンソール）、情報カード |
+| 実空間ピン | 空間に固定。現実の位置の方向 | 建物のピン、自分のピン。HOLO 中は自分のピンだけ |
+| AR の HUD | 頭に追従 | 情報カード（右）、方位帯（上端）、方位合わせの案内 |
+
+### 2.2 データの流れ
+
+```
+LocationRepository ─┬─ MotionClassifier ─────────────┐
+                    │                                 │
+HeadPoseSource ─────┼─ NorthResolver(VPS/手動/歩行) ──┤
+                    │                                 ▼
+OsmTileRepository ──┼─ MapAreaRepository ──▶ DioramaGeometry ─▶ HoloTableScene
+ElevationRepository ┤                                 │
+UserPinRepository ──┴─ PinCatalog ──▶ ArProjection ───┴─▶ ArPinLayer
+WikipediaSummaryClient / ReverseGeocoder ──▶ PinDetailsRepository ─▶ 情報カード
+```
+
+- 状態は `AppState`（`StateFlow`）に集め、`MainActivity` の Compose から読む。手動 DI（`AppContainer`）
+- 形状の計算（ジオラマのメッシュ、投影、間引き）は純 Kotlin にし、JVM の単体テストで確かめる。SceneCore への受け渡しだけをシーンのクラスに閉じ込める
+- 重い計算（形状の生成、JSON の解析、標高タイルの復号）は `Dispatchers.Default` / `IO`。メインスレッドではバッファの更新とエンティティの姿勢の変更だけを行う
+
+### 2.3 パッケージ
+
+```
+app/src/main/java/io/github/yamichi77/aura3dmaps/
+├── MainActivity.kt, AppContainer.kt, Aura3dMapsApplication.kt
+├── app/          AppMode, AppState, ModeController, AppSettings
+├── geo/          LatLng, GeoMath（ENU・方位・距離）, TileMath（XYZ タイル）
+├── data/
+│   ├── model/    MapFeatures（建物・線・面・POI）, Poi, PoiCategory, UserPin, PinDetails
+│   ├── osm/      OverpassClient, OverpassQueries, OverpassParser, OsmTileRepository, PoiClassifier
+│   ├── elevation/ GsiDemTileClient, DemDecoder, ElevationRepository
+│   ├── wiki/     WikipediaSummaryClient
+│   ├── address/  ReverseGeocoder, JapaneseAddressFormatter（walk-info から移植）
+│   ├── pins/     UserPinRepository, PinImport（GeoJSON）, PinCatalog
+│   └── demo/     DemoDataset（assets）, SyntheticCity
+├── location/     LocationRepository, FakeLocationRepository, MotionClassifier（walk-info から移植）
+├── heading/      HeadPoseSource, HeadingEstimator, VpsTracking（walk-info から移植）, ManualAlignment, NorthResolver
+├── diorama/
+│   ├── geometry/ DioramaProjection, PolygonMath, MeshData, BuildingMesher, LineMesher, AreaMesher, BaseMesher, PinMesher, DioramaGeometryBuilder
+│   ├── scene/    HoloTableScene, MeshLayerEntity, HoloAnimator, TablePlacement
+│   ├── input/    TablePlate, PinPicker
+│   └── ui/       ConsolePanel, PinLabelPanel
+├── ar/
+│   ├── ArProjection, PinDeclutter, LockOn, ElevationModel
+│   ├── scene/    ArPinLayer, PinBillboardPanel, CatchPanel, PinFlight
+│   └── ui/       CompassBand, CalibrationPanel
+├── ui/
+│   ├── theme/    HoloPalette, AdditiveDisplayTheme
+│   ├── hud/      HudPlacement（移植）, ModeDock, QuantumButton（移植）, QuantumEffects（移植）, InfoCard（HOLO と AR で共通）
+│   └── fallback/ PhoneScreen（XR でない端末向けの 2D 画面）
+└── diagnostics/  DebugLaunchOptions, MeshProbe, HoloDiagnosis, ArDiagnosis, FrameStats（移植）
+```
+
+---
+
+## 3. 機能1: ホロマップ（HOLO）
+
+### 3.1 テーブル
+
+- 円形のジオラマ。**半径 0.40m**（直径 0.8m）
+- 置き方: 開いたとき（と「呼び戻す」）の頭の位置から、水平の正面に 0.95m、目線から 0.50m 下に中心を置く。向きは yaw だけを頭に合わせ、水平に置く（見下ろす角度は中心で約 28°）。その後は空間に固定する（頭に追従しない）。歩いて回り込んだり、のぞき込んだりできる
+- 地図の縮尺は「テーブルの半径 = 地図の半径」で決める。半径は **150m / 300m（既定）/ 600m** の3段
+- 建物の高さの強調（縦の倍率）: 半径 150m で 1.0、300m で 1.6、600m で 2.4。テーブルの上での建物の高さは 0.30m で頭打ちにする（高い塔が目に刺さらないように）
+- 既定は北が奥（テーブルの向こう側が北）。回転ボタンで 15° ずつ回せる
+
+### 3.2 描くもの
+
+- 建物（OSM の `building`）を押し出した立体。壁は下から上へ明るくなる半透明、屋上の輪郭は明るい線、高い建物は角の縦の線も描く
+- 道路（太さは道の種類で3段階）、線路、水面、公園
+- テーブルの土台: 外周の明るい円、距離の円、方位の目盛り、北の印、ゆっくり回る外側の破線の輪、回り続けるレーダーの掃引
+- 現在地: GPS の位置がテーブルの範囲にあれば、緑の印と波紋
+- ピン（§5）と名前の札（上位 6 件と選んだピン）
+- データの出典 `© OpenStreetMap contributors` を操作盤に常に出す
+
+### 3.3 操作（すべてつまむ操作）
+
+| 操作 | 動き |
+|---|---|
+| ピンをつまむ | 選ぶ。情報カードを開く。もう一度つまむか、カードの `閉じる` で閉じる |
+| テーブルの地面をつまんで動かす | 地図が手に合わせて動く（向きは保つ）。範囲外のデータは読み込む |
+| テーブルの地面を長くつまむ（0.8 秒） | その場所に自分のピンを立てる（§5.3） |
+| 操作盤のボタン | `－` / `＋`（半径 600 / 300 / 150m）、`⟲` / `⟳`（15° 回す）、`現在地`（現在地を中心に戻す）、`北`（北を奥に戻す）、`呼び戻す`（テーブルを今の正面に置き直す） |
+
+- 入力の受け方: テーブルの面に、何も描かない透明のパネル（`TablePlate`）を水平に重ね、つまむ・動かす・長くつまむを Compose で受ける。ピンの判定は、目の位置からパネルのつまんだ点へ向かう線に、いちばん近いピン（頭から根元までの線分）を選ぶ（`PinPicker`。線との距離が 2.5cm 以内）。`MeshEntity` に `InteractableComponent` が届くと分かった場合は、そのレイで判定してよい（自己診断の結果で決める）
+- 動かしている間は、ジオラマ全体の位置をずらして見せ、形状の作り直しは 250ms に1回まで（背景のスレッド）。離したら作り直す
+
+### 3.4 データの読み込み
+
+- 表示する範囲（半径 × 1.3）にかかる z16 のタイルを読む。タイルごとに Overpass に問い合わせ、端末にキャッシュする（§7）
+- 読み込み中は外周の輪に読み込み中の動きを出し、操作盤に `DATA LINK…` と出す。読み込み済みの分は先に出す
+- 通信できないときは、キャッシュとデモのデータだけで表示し、操作盤に `OFFLINE` と出す
+
+### 3.5 演出（SF 全開。詳細は UI.md §5）
+
+- 起動・呼び戻す: 外周の円が描かれ → 格子が広がり → 建物が中心から外へ順にせり上がり → ピンが上から落ちて光る（合計約 1.8 秒）
+- 回り続けるもの: レーダーの掃引、外側の破線の輪、ピンの頭（ゆっくり回転と上下の揺れ）、選んだピンの波紋
+
+---
+
+## 4. 機能2: 実空間ピン（AR）
+
+### 4.1 出すピン
+
+- 現在地から **2km 以内**の、名前のある目立つ建造物: ランドマーク、塔、駅、寺社、博物館・美術館、高さ 40m 以上か Wikipedia の記事がある建物
+- 自分のピンと取り込んだピンは常に対象
+- 同時に出すのは**最大 16 個**。重なるもの（方位 5° 以内かつ仰角 4° 以内）はスコアの高い方だけ残し、残りは小さな点にする
+- スコア = 重要度（0〜1、§5.1）÷（1 + 距離 / 800m）。自分のピンと選んだピンは加点
+
+### 4.2 置く位置（§6 の計算）
+
+- 水平の位置は、現在地からの方位と距離。方位は北の向き（§6.2）を使って、ARCore の空間の向きに直す
+- 高さは、ピンの頭 = 対象の地面の標高 + 建物の高さ + 6m。目の高さ = 自分の地面の標高 + 1.6m。差を仰角にする
+- 遠いピン（30m より遠い）は、**同じ方向（方位と仰角）のまま 30m の距離に置き**、見かけの大きさを保つ（遠くでも描画と立体視の負担を増やさないため。30m より遠いと左右の目のずれはほとんど無い）。札には本当の距離を出す
+- 仰角が 35° を超えるときは 35° にそろえる（真上を見上げさせない）
+
+### 4.3 ピンの選び方と情報
+
+- ピンを直接つまむと選ぶ
+- **ロックオン**: 頭の正面から 4° 以内にあるいちばん近いピンを、括弧の印で強調する。その状態で、視野のどこかをつまむと、そのピンを選ぶ（遠くの小さなピンを狙いやすくするため）。つまむ操作は、ピンより奥（40m）に置いた透明の受け皿のパネル（`CatchPanel`）で受ける
+- 選ぶと、右側（右 21°・下 3°）に情報カードを開く（HOLO と同じ中身。§5.4）。停止中は 30 秒、歩行中は 10 秒操作が無ければ閉じる
+
+### 4.4 方位帯
+
+- 視界の上端（上 14°〜19°）に、方位の目盛り（15° ごと、東西南北の文字）と、ピンの方向の小さな印を出す。視野の外のピンは帯の左右の端に矢印と数で出す（walk-info の空の方位帯と同じ考え方）
+- AR のときだけ出す
+
+### 4.5 方位が無いとき
+
+- AR のピンは出さず、ドックに `方位未設定` と `方位合わせ` を出す（§6.2）
+
+---
+
+## 5. ピンとデータ（HOLO と AR で共通）
+
+### 5.1 ピンの種類と重要度
+
+| 種類 | 元のデータ（OSM のタグ） | 重要度の目安 |
+|---|---|---|
+| ランドマーク | `tourism=attraction`、`historic=*`、`wikipedia` / `wikidata` がある | 0.8〜1.0 |
+| 塔 | `man_made=tower`・`communications_tower` で名前がある、高さ 100m 以上の建物 | 0.9 |
+| 駅 | `railway=station`、`public_transport=station` | 0.7 |
+| 寺社 | `amenity=place_of_worship` | 0.5 |
+| 博物館・美術館 | `tourism=museum`・`gallery` | 0.6 |
+| 建物 | 名前のある `building`（高さで加点） | 0.2〜0.6 |
+| 公園 | 名前のある `leisure=park` | 0.3 |
+| 自分のピン | ユーザーが立てた | 1.0 |
+| 取り込み | GeoJSON で取り込んだ | 0.9 |
+
+- 分類と重要度は `PoiClassifier` に閉じ込め、単体テストで決める
+
+### 5.2 情報カードの中身
+
+- 名前、種類、現在地からの方位と距離（例 `北東 1.2 km`）
+- 高さ（`高さ 333 m`、`約 38 m（12 階）`、`不明`）と標高
+- 住所（Geocoder。取れなければ OSM の `addr:*`）
+- 説明: Wikipedia（日本語）の要約の冒頭 120 文字、なければ OSM の `description`。営業時間・Web サイトがあれば1行ずつ
+- 緯度経度、出典（`© OpenStreetMap contributors`、`Wikipedia（CC BY-SA）`、`標高: 国土地理院`）
+- ボタン: `実空間ピン ON/OFF`（自分のピンと取り込んだピン、HOLO で選んだピン）、`ホロで見る`（AR のとき）、`ここを中心に`（HOLO のとき）、`削除`（自分のピン）、`閉じる`
+
+### 5.3 自分のピン（「ジオラマにピンを立てると現実にも立つ」）
+
+- HOLO でテーブルの地面を長くつまむと、その緯度経度に自分のピンを立てる。名前は `PIN 01` から順に付け、Geocoder で場所の名前が取れたら置き換える
+- 立てたピンは**実空間ピンを ON** にして保存する。HOLO 中でも、方位が分かっていれば、現実の空間のその方向にピンが立つ（立てた瞬間、テーブルのピンから現実の方向へ光の筋が飛ぶ演出）
+- 保存先はアプリの内部ストレージの JSON（`files/pins.json`）。端末の外には送らない
+- 取り込み: アプリの外部ファイル領域の `pins/*.geojson`（Point の Feature。`properties.name`、任意で `description`・`height`）を起動時に読み込む。adb で置ける
+
+### 5.4 HOLO で選んだ建物を現実でも見る
+
+- 情報カードの `実空間ピン ON` で、OSM の建物のピンも HOLO 中に現実の空間に出せる（同時に3つまで）
+
+---
+
+## 6. 位置・方位・高度
+
+### 6.1 座標
+
+- 緯度経度 → 現在地を原点にした東・北・上（ENU、メートル）。範囲が数 km なので、正距円筒の近似（walk-info の `GpsSpatialProjector` と同じ）でよい
+- ENU → ARCore の空間（perception space）: 北の向きのずれ（`northOffsetDegrees`）で水平に回し、目の位置を足す。軸の向きと yaw の符号は walk-info の `HeadingAxes` の実測値を使う（`YAW_TO_CLOCKWISE = -1`）
+- ジオラマ: ENU（ジオラマの中心を原点）→ 縮尺と回転 → テーブルのローカル座標（+X 右、+Y 上、−Z 奥）
+
+### 6.2 北の向き（`NorthResolver`）
+
+使う順番:
+1. **VPS（Geospatial）**: 使えて、方位の精度が 10° 以内のとき。walk-info の `VpsTracking` を移植。カメラの映像を位置合わせのために Google に送るので、初回に確認を出し、同意が無ければ使わない。認証は `local.properties` の API キー（ARCore API を有効にしたもの）
+2. **手動の方位合わせ**: このセッションでユーザーが合わせた値（頭の追跡が途切れたら無効にする）
+3. **歩行からの推定**: walk-info の `HeadingEstimator`（T29: GPS の進行方向と頭の yaw の差）。不確かさが 15° 以内のとき
+
+方位合わせ（`CalibrationPanel`）:
+- **目印で合わせる**: 近くの目立つピンを5つ一覧に出す → ユーザーが見えている建物を選ぶ → 視野の中央に小さな照準を出し「その建物を照準に合わせてつまむ」→ そのときの頭の yaw と建物の方位から北の向きを決める
+- **回して合わせる**: 受け皿のパネルを左右につまんで動かすと、全部のピンが回る。離して `決定`
+
+### 6.3 高さ（「高度情報（あれば）」）
+
+| 値 | 使う順番 |
+|---|---|
+| 地面の標高 | 国土地理院の標高タイル（`dem_png`、z14、約 10m 間隔。双線形補間）→ OSM の `ele` → 分からなければ自分の地面と同じとする |
+| 自分の目の高さ | 自分の位置の地面の標高 + 1.6m（VPS の高度があればそれを優先）。高い所にいるときのために、設定で床の高さを足せる（0 / +5 / +10 / +20 / +50m） |
+| 建物の高さ | `height` → `building:levels` × 3.2m → 種類ごとの既定（塔 60m、駅 15m、寺社 10m、建物 12m、その他 5m）。既定を使ったときはカードに `約` を付ける |
+
+- GPS の高度は誤差が大きいので、標高タイルがあるときは使わない（国土地理院のタイルは日本だけ。外国では GPS の海抜高度に戻す）
+
+---
+
+## 7. データの取得
+
+| データ | 取り方 | キャッシュ | 出典の表示 |
+|---|---|---|---|
+| 建物・道路・線路・水面・公園 | Overpass API（`out geom`）。z16 のタイルごと | `files/osm/16/x_y.json.gz`、30 日 | `© OpenStreetMap contributors`（ODbL） |
+| 実空間ピンの候補 | Overpass API（名前のある目立つもの、`out center tags`）。z14 のタイルごと | `files/osm/poi/14/x_y.json.gz`、30 日 | 同上 |
+| 標高 | 国土地理院 `https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png`（z14） | `files/dem/14/x_y.png`、無期限 | `標高: 国土地理院` |
+| 説明 | Wikipedia REST `https://ja.wikipedia.org/api/rest_v1/page/summary/{title}`（OSM の `wikipedia=ja:…` があるときだけ、カードを開いたとき） | メモリと `files/wiki/`、7 日 | `Wikipedia（CC BY-SA）` |
+| 住所 | Android の Geocoder | メモリ | — |
+
+- Overpass は利用規約に沿って控えめに使う: 同時に1件、タイムアウト 25 秒、429/504 は 10 → 30 → 60 秒待って再試行、User-Agent は `aura-3d-maps/<版> (Android XR)`。予備の接続先は設定で持つだけにし、勝手に切り替えない
+- HTTP は `HttpURLConnection`（依存を増やさない）
+- **デモのデータ**: 東京駅の周辺（公共の場所）の OSM と標高タイルを `assets/demo/` に同梱する（開発時に1回だけ取得）。通信できない室内での確認と受け入れに使う。デモの現在地は東京駅丸の内駅前広場
+- **合成の街**: 単体テストと、デモのデータも無いときのために、乱数の種で決まる街（格子の道路と箱の建物）を作る
+
+---
+
+## 8. 安全（暫定。変える場合はユーザーに確認）
+
+立ち止まって使う前提の機能だが、歩きながら使われることを考えて次を守る。移動状態の判定は walk-info の `MotionClassifier`（歩行 ≥ 0.5m/s、高速 > 4.5m/s が 5 秒）を移植する。
+
+| 状態 | HOLO | AR |
+|---|---|---|
+| 停止中 | 通常 | 通常 |
+| 歩行中 | テーブルの不透明度を 35% に下げ、操作盤に `歩行中: 立ち止まって操作` と出す（操作はできる） | ピンは出す。視野の中央（左右 ±12°、仰角 +3° より下）にかかるピンは不透明度 30%、名前の札は出さない。情報カードは 10 秒で閉じる |
+| 高速移動 | すべて隠し、ドックに `高速移動中のため非表示` だけ出す | 同左 |
+| 頭の追跡が途切れた | テーブルはそのまま（回転のみの追従で破綻しない） | ピンを隠す（方位が無効になるため） |
+
+- 初回起動時に注意文を出す: 「歩きながら使うときは周りを優先してください。自転車や運転中は使えません」
+- 面を明るく塗らない。テーブルの面の不透明度は 30% 以下
+
+---
+
+## 9. 性能の予算
+
+| 項目 | 予算 |
+|---|---|
+| ジオラマの三角形 | 合計 70,000 以下（建物 45,000・道路など 15,000・土台 5,000・ピン 5,000）。超えるときは小さい建物から省き、輪郭の頂点を間引く |
+| 形状の作り直し | 背景のスレッドで 120ms 以内。メインスレッドでのバッファ更新は1層あたり 8ms 以内 |
+| パネル | HOLO: 12 枚以内（入力の面、操作盤、情報カード、名前の札 ≤ 8）。AR: 22 枚以内（ピン ≤ 16、受け皿、情報カード、方位帯）。最初に作って隠し、使い回す |
+| フレーム | 72Hz。メインスレッドの処理は 95 パーセンタイルで 14ms 以内。モードの切り替えでも 50ms を超える止まりを作らない |
+| 毎フレームの更新 | 姿勢・スケール・不透明度の変更だけ。ピンの向きの更新は 30Hz まで |
+
+---
+
+## 10. 確かめ方
+
+方針は aura-walk-info と同じ: **なるべく内部のテストで終わらせ、ユーザーにグラスで見てもらうのは物理的にそれしか無いことだけにする。**
+
+- 純粋なロジック（座標、解析、分類、形状、投影、間引き、方位）は JVM の単体テスト
+- **見た目の確認用に、ジオラマと AR の見え方を PNG に描くテスト用のソフトウェア描画**（`PreviewRenderer`）を作る。三角形を透視投影して加法的に重ね、`build/previews/*.png` に出す。オーケストレーターとユーザーが画像で確かめられるようにする
+- Compose の表示（文字、色、表示・非表示）は Robolectric + Compose UI テスト
+- 実機でしか分からないことは、デバッグビルドの自己診断（`--es mode meshprobe|holotest|artest`）にし、`PASS` / `FAIL` と数値を logcat に出す。`scripts/device-check.sh`（walk-info から移植）で、インストールから結果の集計までを1回で行う
+- グラスをかけて見る必要があることは、受け入れの手順書（`docs/acceptance.md`）に、手順と所要時間つきで書く
+
+---
+
+## 11. タスク
+
+指示書は `docs/tasks/T<番号>-<名前>.md`。オーケストレーター（Opus）が書き、Sol が実装し、オーケストレーターがレビューしてコミットする。
+
+| ID | 内容 | 前提 | 並行 |
+|---|---|---|---|
+| T1 | 骨組み: Gradle、マニフェスト、Full Space、モードドック、テーマ、walk-info からの移植の基盤（位置・移動状態・頭の姿勢・HudPlacement・量子ボタン）、データのモデル、デバッグの起動オプション | なし | — |
+| T2 | データ層: Overpass、標高タイル、Wikipedia、住所、POI の分類、キャッシュ、自分のピンの保存と取り込み、デモのデータ、合成の街 | T1 | T3 と並行 |
+| T3 | ジオラマの形状（純 Kotlin）: 投影、押し出し、線と面、土台、ピン、予算と間引き、せり上がりの輪の分け方、`PreviewRenderer` | T1 | T2 と並行 |
+| T4 | ホロテーブルのシーン: SceneCore への受け渡し、置き方、入力、操作盤、名前の札、情報カード、自分のピンを立てる、演出、安全、`meshprobe` と `holotest` | T2・T3 | T5 と並行 |
+| T5 | 実空間ピンの中身（純 Kotlin）: 北の向き（VPS・手動・歩行）、高さ、投影、間引き、ロックオン | T2 | T4 と並行 |
+| T6 | 実空間ピンの表示: ピンの札、受け皿、AR の情報カード、方位帯、方位合わせ、HOLO 中の実空間ピン、モード切り替えの演出、`artest` | T4・T5 | — |
+| T7 | 受け入れの準備: 実機へのインストールと装着なしでできる自己診断、`device-check.sh`、受け入れの手順書、README | T6 | — |
+
+---
+
+## 12. 決定事項と未決事項
+
+決定（2026-11-25、オーケストレーターの判断。受け入れでユーザーに確認する）
+- 地図のデータは OpenStreetMap。Google の写実的な 3D タイルは有料で、明るい航空写真が加法表示の視界をふさぎ、SF の見た目にも合わないので使わない
+- ジオラマは SceneCore のメッシュで本物の立体として描く（平面のパネルに地図を描くのではない）
+- ピンの情報は OSM のタグ、Wikipedia の要約、Geocoder、国土地理院の標高から作る。有料の Places API は使わない
+- パッケージ名は `io.github.yamichi77.aura3dmaps`（aura-walk-info にそろえた）
+- 立ち止まって使う前提。歩行中・高速移動中の扱いは §8 の暫定値
+
+未決（受け入れでユーザーに確認）
+1. テーブルの大きさ・高さ・距離、建物の高さの強調、線の太さ（UI.md の初期値）
+2. AR のピンの数（16）、範囲（2km）、遠いピンを置く距離（30m）
+3. VPS を使うには、Google Cloud の API キーに ARCore API を有効にし、キーの制限に新しいパッケージ名とデバッグ署名の SHA-1 を足す必要がある（ユーザー作業）。使わない場合は手動の方位合わせと歩行からの推定で動く
