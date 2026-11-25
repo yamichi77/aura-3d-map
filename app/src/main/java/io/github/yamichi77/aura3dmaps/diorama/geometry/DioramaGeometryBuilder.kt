@@ -108,9 +108,11 @@ object DioramaGeometryBuilder {
         val top: Double,
         val fade: Double,
         val highRoof: Boolean,
+        val detailed: Boolean,
     ) {
-        private val verticalEdges = top - bottom >= 0.04
-        val triangles = outlines.sumOf { it.size * (if (verticalEdges) 13 else 9) - 2 }
+        private val verticalEdges = detailed && top - bottom >= 0.04
+        private val trianglesPerCorner = 5 + (if (detailed) 4 else 0) + (if (verticalEdges) 4 else 0)
+        val triangles = outlines.sumOf { it.size * trianglesPerCorner - 2 }
 
         fun addTo(faces: MeshBuilder, edges: MeshBuilder) {
             val cyan = MeshPalette.cyan
@@ -119,7 +121,7 @@ object DioramaGeometryBuilder {
                 faces.extrude(outline, bottom, top,
                     cyan.withAlpha(0.06 * fade), cyan.withAlpha(0.28 * fade), cyan.withAlpha(0.15 * fade))
                 edges.groundStrip(outline, top, 0.002, core.withAlpha(0.90 * fade), closed = true)
-                edges.glowStrip(outline, top, 0.005, core.withAlpha(0.25 * fade), closed = true)
+                if (detailed) edges.glowStrip(outline, top, 0.005, core.withAlpha(0.25 * fade), closed = true)
                 if (verticalEdges) {
                     val color = cyan.withAlpha(0.55 * fade)
                     for (point in outline) edges.crossStrip(point.atHeight(bottom), point.atHeight(top), 0.0015,
@@ -145,8 +147,12 @@ object DioramaGeometryBuilder {
         val top = projection.tableHeight(height)
         val bottom = projection.tableHeight(feature.minHeightMeters ?: 0.0).coerceAtMost(top)
         val fade = 1 - 0.8 * ((distance / radius - 0.85) / 0.15).coerceIn(0.0, 1.0)
+        // Leave walls, roof fill and the bright outline on tiny footprints. The glow
+        // and crossed corners are most legible on station-sized footprints and towers.
+        val detailArea = if (height >= 100.0) 30.0 else 80.0
+        val detailed = !feature.name.isNullOrBlank() || area >= detailArea
         return Building(feature.id, outlines, distance, area * height, bottom, top,
-            fade, height >= 100)
+            fade, height >= 100, detailed)
     }
 
     private fun tableOutlines(outline: List<Vec2>, projection: DioramaProjection): List<List<Vec2>> {

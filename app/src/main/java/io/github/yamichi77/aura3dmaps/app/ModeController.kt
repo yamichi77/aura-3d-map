@@ -3,6 +3,7 @@ package io.github.yamichi77.aura3dmaps.app
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
+import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.location.LocationRepository
 import io.github.yamichi77.aura3dmaps.location.LocationSample
 import io.github.yamichi77.aura3dmaps.location.MotionClassifier
@@ -28,6 +29,8 @@ class ModeController(private val settings: AppSettings, startMode: AppMode? = nu
     internal val headPose = mutableHeadPose.asStateFlow()
     private val motionClassifier = MotionClassifier(androidDistanceCalculator)
     private var lastLocation: LocationSample? = null
+    internal var lastKnownPosition: LatLng? = null
+        private set
 
     fun setMode(mode: AppMode) {
         if (state.value.mode == mode) return
@@ -36,10 +39,12 @@ class ModeController(private val settings: AppSettings, startMode: AppMode? = nu
     }
 
     fun updateLocation(location: LocationSample?, motion: MotionState) {
+        if (location != null) lastKnownPosition = LatLng(location.latitude, location.longitude)
         mutableState.update { it.copy(location = location, motion = motion) }
     }
 
     internal suspend fun observeLocation(repository: LocationRepository?) {
+        if (repository == null) lastKnownPosition = null
         val ticks = flow {
             while (true) {
                 emit(Unit)
@@ -49,6 +54,7 @@ class ModeController(private val settings: AppSettings, startMode: AppMode? = nu
         val events = repository?.sessionEvents(ticks)?.catch {
             if (it !is SecurityException) throw it
             lastLocation = null
+            lastKnownPosition = null
             emitAll(ticks.map { null })
         } ?: ticks.map { null }
         events.collect { sample ->
@@ -72,6 +78,10 @@ class ModeController(private val settings: AppSettings, startMode: AppMode? = nu
 
     fun updateDataStatus(data: DataStatus) {
         mutableState.update { it.copy(data = data) }
+    }
+
+    internal fun updateHoloNoFix(noFix: Boolean) {
+        mutableState.update { it.copy(holoNoFix = noFix) }
     }
 
     fun selectPin(id: String?) {

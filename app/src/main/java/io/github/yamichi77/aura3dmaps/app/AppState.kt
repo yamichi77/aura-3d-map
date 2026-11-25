@@ -20,6 +20,7 @@ data class AppState(
     val north: NorthStatus = NorthStatus.Unset,
     val data: DataStatus = DataStatus.OFFLINE,
     val selectedPinId: String? = null,
+    val holoNoFix: Boolean = false,
 ) {
     val position: LatLng? get() = location?.let { LatLng(it.latitude, it.longitude) }
     val accuracyMeters: Float? get() = location?.accuracyMeters

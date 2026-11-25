@@ -5,12 +5,16 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.yamichi77.aura3dmaps.BuildConfig
 import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.location.LocationSample
 
 internal data class DebugLaunchOptions(
     val mode: String? = null,
     val demoTokyo: Boolean = false,
     val startMode: AppMode? = null,
+    val holoRadius: Int = 300,
+    val holoRotation: Double = 0.0,
+    val useVertexColors: Boolean = true,
 ) {
     fun tokyoSample() = LocationSample(
         elapsedRealtimeMillis = SystemClock.elapsedRealtime(),
@@ -35,6 +39,9 @@ internal data class DebugLaunchOptions(
                     "ar" -> AppMode.AR
                     else -> null
                 },
+                intent.getIntExtra("holoRadius", 300).takeIf { it in HoloViewState.RADII } ?: 300,
+                intent.getFloatExtra("holoRotation", 0f).takeIf(Float::isFinite)?.toDouble() ?: 0.0,
+                intent.getBooleanExtra("vertexColors", true),
             )
         }
     }

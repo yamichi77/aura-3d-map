@@ -55,7 +55,11 @@ internal fun ModeDock(
 @Composable
 internal fun ModeStatusLine(state: AppState) {
     val accuracy = state.accuracyMeters
-    val location = if (accuracy != null && accuracy.isFinite()) "位置 ±${accuracy.roundToInt()}m" else "位置 未測位"
+    val location = when {
+        state.mode == AppMode.HOLO && state.holoNoFix -> "NO FIX"
+        accuracy != null && accuracy.isFinite() -> "位置 ±${accuracy.roundToInt()}m"
+        else -> "位置 未測位"
+    }
     val north = when (val status = state.north) {
         NorthStatus.Unset -> "方位 未設定"
         is NorthStatus.Vps -> "方位 VPS ±${status.uncertaintyDegrees.roundToInt()}°"
