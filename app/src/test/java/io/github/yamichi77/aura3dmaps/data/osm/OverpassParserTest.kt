@@ -89,9 +89,15 @@ class OverpassParserTest {
     @Test
     fun requestsNodeCoordinatesAndWayCentersForPoiTiles() {
         val query = OverpassQueries.poiTile(TileKey(14, 14552, 6451))
-        assertTrue(query.contains("""node[railway=station][~"^name(:ja)?$"~"."]"""))
+        assertTrue(query.startsWith("[out:json][timeout:60];"))
+        assertTrue(query.contains("node[railway=station][name]"))
+        assertTrue(query.contains("[building][name][height]"))
+        assertTrue(query.contains("""[building][name]["building:levels"]"""))
+        assertTrue(query.contains("[building][name][wikipedia]"))
+        assertFalse(query.contains("[building][name]("))
+        assertFalse(query.contains("[~"))
         assertTrue(query.contains("out body;"))
         assertTrue(query.endsWith("out center tags;"))
-        assertTrue(OverpassQueries.mapTile(TileKey(16, 58210, 25805)).endsWith("out geom;"))
+        assertTrue(OverpassQueries.farTile(TileKey(12, 3638, 1612)).startsWith("[out:json][timeout:60];"))
     }
 }

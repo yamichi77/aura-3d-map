@@ -43,6 +43,15 @@ object TileMath {
         )
     }
 
+    /** Inverse XYZ projection for fractional tile coordinates, including the tile buffer. */
+    fun tilePoint(tile: TileKey, x: Int, y: Int, extent: Int): LatLng {
+        require(extent > 0)
+        val size = gridSize(tile.z)
+        val longitude = (tile.x + x.toDouble() / extent) / size * 360 - 180
+        val row = tile.y + y.toDouble() / extent
+        return LatLng(Math.toDegrees(atan(sinh(PI * (1 - 2 * row / size)))), wrapLongitude(longitude))
+    }
+
     /** Tiles intersecting the bounding box of the radius on the globe, in XYZ row order. */
     fun tilesCovering(center: LatLng, radiusMeters: Double, z: Int): List<TileKey> {
         require(radiusMeters.isFinite() && radiusMeters >= 0)

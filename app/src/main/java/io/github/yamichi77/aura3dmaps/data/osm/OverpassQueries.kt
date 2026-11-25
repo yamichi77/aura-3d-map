@@ -13,43 +13,33 @@ object OverpassQueries {
     internal val rails = setOf("rail", "subway", "light_rail", "monorail", "tram")
     internal val towers = setOf("tower", "communications_tower")
 
-    private const val named = """[~"^name(:ja)?$"~"."]"""
+    private const val named = "[name]"
     private val poiFilters = listOf(
         """[tourism~"^(attraction|museum|gallery)$"]""", "[historic]", "[wikipedia]", "[wikidata]",
         regexFilter("man_made", towers), "[railway=station]", "[public_transport=station]",
-        "[amenity=place_of_worship]", "[building]", "[leisure=park]",
+        "[amenity=place_of_worship]", "[leisure=park]",
+    ).map { "$it$named" } + listOf(
+        "[building][name][height]", """[building][name]["building:levels"]""", "[building][name][wikipedia]",
     )
-
-    fun mapTile(key: TileKey): String {
-        require(key.z == 16)
-        val geometry = listOf(
-            "wr[building]", "way" + regexFilter("highway", roads.keys), "way" + regexFilter("railway", rails),
-            "wr[natural=water]", "wr[waterway=riverbank]", "wr[leisure=park]",
-        )
-        val pins = poiFilters.map { "nwr$it$named" }
-        return query(key, geometry + pins, "geom")
-    }
 
     fun poiTile(key: TileKey): String {
         require(key.z == 14)
         // The tags output mode omits node coordinates. Use body for nodes.
-        return query(key, poiFilters.map { "node$it$named" }, "body") +
-            union(key, poiFilters.map { "wr$it$named" }) + "out center tags;"
+        return poiQuery(key, poiFilters)
     }
 
     fun farTile(key: TileKey): String {
         require(key.z == 12)
         val tower = regexFilter("man_made", towers)
-        val filters = listOf(tower, "[building][height]", "[man_made][height]")
-        return query(key, filters.map { "node$it$named" }, "body") +
-            union(key, filters.map { "wr$it$named" }) + "out center tags;"
+        return poiQuery(key, listOf("$tower$named", "[building][name][height]", "[man_made][name][height]"))
     }
 
     private fun regexFilter(key: String, values: Collection<String>) =
         """[$key~"^(${values.joinToString("|")})$"]"""
 
-    private fun query(key: TileKey, filters: List<String>, output: String): String =
-        "[out:json][timeout:25];" + union(key, filters) + "out $output;"
+    private fun poiQuery(key: TileKey, filters: List<String>): String =
+        "[out:json][timeout:60];" + union(key, filters.map { "node$it" }) + "out body;" +
+            union(key, filters.map { "wr$it" }) + "out center tags;"
 
     private fun union(key: TileKey, filters: List<String>): String {
         val bounds = TileMath.bounds(key)

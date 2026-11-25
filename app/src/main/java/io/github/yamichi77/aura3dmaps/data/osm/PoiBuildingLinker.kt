@@ -16,10 +16,16 @@ object PoiBuildingLinker {
                 else -> null
             }
             val buildingId = poi.buildingId ?: byId[osmId]?.id
-                ?: buildings.firstOrNull { contains(it.outline, poi.position) }?.id
+                ?: buildingAt(poi.position, buildings)?.id
             if (buildingId == poi.buildingId) poi else poi.copy(buildingId = buildingId)
         }
     }
+
+    internal fun linkByPosition(pois: List<Poi>, buildings: List<BuildingFeature>): List<Poi> =
+        pois.map { poi -> poi.copy(buildingId = buildingAt(poi.position, buildings)?.id) }
+
+    private fun buildingAt(point: LatLng, buildings: List<BuildingFeature>): BuildingFeature? =
+        buildings.firstOrNull { contains(it.outline, point) }
 
     private fun contains(ring: List<LatLng>, point: LatLng): Boolean {
         if (ring.size < 3) return false

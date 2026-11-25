@@ -44,11 +44,12 @@ internal suspend fun requestBytes(
     url: URL,
     userAgent: String,
     form: ByteArray? = null,
+    readTimeoutMillis: Int = 40_000,
 ): ByteArray = withContext(Dispatchers.IO) {
     val connection = url.openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 15_000
-        connection.readTimeout = 40_000
+        connection.readTimeout = readTimeoutMillis
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("User-Agent", userAgent)
         if (form != null) {

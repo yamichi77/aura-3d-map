@@ -44,21 +44,23 @@ object PoiClassifier {
             PoiCategory.BUILDING -> 12.0
             else -> if (isBuilding(tags)) 12.0 else 5.0
         }
-        val importance = when (category) {
+        return Poi(
+            id, name, position, category, height, explicitHeight == null,
+            parseHeight(tags["ele"]), importance(category, measuredOrLevels, tags), tags, PoiSource.OSM,
+        )
+    }
+
+    internal fun importance(category: PoiCategory, heightMeters: Double?, tags: Map<String, String>) =
+        when (category) {
             PoiCategory.TOWER -> 0.9
             PoiCategory.STATION -> 0.7
             PoiCategory.TEMPLE_SHRINE -> 0.5
             PoiCategory.MUSEUM -> 0.6
             PoiCategory.LANDMARK -> if ("wikipedia" in tags || "wikidata" in tags) 1.0 else 0.8
-            PoiCategory.BUILDING -> 0.2 + 0.4 * ((measuredOrLevels ?: 0.0) / 100).coerceIn(0.0, 1.0)
+            PoiCategory.BUILDING -> 0.2 + 0.4 * ((heightMeters ?: 0.0) / 100).coerceIn(0.0, 1.0)
             PoiCategory.PARK -> 0.3
             else -> 0.6 // Other tall structures in the far query.
         }
-        return Poi(
-            id, name, position, category, height, explicitHeight == null,
-            parseHeight(tags["ele"]), importance, tags, PoiSource.OSM,
-        )
-    }
 
     internal fun nameOf(tags: Map<String, String>): String? =
         sequenceOf(tags["name:ja"], tags["name"]).filterNotNull().map(String::trim).firstOrNull(String::isNotEmpty)
