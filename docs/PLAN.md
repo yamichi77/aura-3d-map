@@ -153,6 +153,7 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 ### 4.1 出すピン
 
 - 現在地から **2km 以内**の、名前のある目立つ建造物: ランドマーク、塔、駅、寺社、博物館・美術館、高さ 40m 以上か Wikipedia の記事がある建物
+- **遠くから見えるもの**（塔と、高さ 150m 以上の建物・構造物）は **10km 以内**まで出す（東京駅から東京タワー 約 3.2km、スカイツリー 約 5km が見えるように）
 - 自分のピンと取り込んだピンは常に対象
 - 同時に出すのは**最大 16 個**。重なるもの（方位 5° 以内かつ仰角 4° 以内）はスコアの高い方だけ残し、残りは小さな点にする
 - スコア = 重要度（0〜1、§5.1）÷（1 + 距離 / 800m）。自分のピンと選んだピンは加点
@@ -258,6 +259,7 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 |---|---|---|---|
 | 建物・道路・線路・水面・公園 | Overpass API（`out geom`）。z16 のタイルごと | `files/osm/16/x_y.json.gz`、30 日 | `© OpenStreetMap contributors`（ODbL） |
 | 実空間ピンの候補 | Overpass API（名前のある目立つもの、`out center tags`）。z14 のタイルごと | `files/osm/poi/14/x_y.json.gz`、30 日 | 同上 |
+| 遠くから見えるもの | Overpass API（名前のある塔と、高さのタグがある建物・構造物。高さ 150m 以上だけ残す）。z12 のタイルごと（10km の範囲） | `files/osm/far/12/x_y.json.gz`、30 日 | 同上 |
 | 標高 | 国土地理院 `https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png`（z14） | `files/dem/14/x_y.png`、無期限 | `標高: 国土地理院` |
 | 説明 | Wikipedia REST `https://ja.wikipedia.org/api/rest_v1/page/summary/{title}`（OSM の `wikipedia=ja:…` があるときだけ、カードを開いたとき） | メモリと `files/wiki/`、7 日 | `Wikipedia（CC BY-SA）` |
 | 住所 | Android の Geocoder | メモリ | — |
@@ -316,11 +318,12 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 | ID | 内容 | 前提 | 並行 |
 |---|---|---|---|
 | T1 | 骨組み: Gradle、マニフェスト、Full Space、モードドック、テーマ、walk-info からの移植の基盤（位置・移動状態・頭の姿勢・HudPlacement・量子ボタン）、データのモデル、デバッグの起動オプション | なし | — |
-| T2 | データ層: Overpass、標高タイル、Wikipedia、住所、POI の分類、キャッシュ、自分のピンの保存と取り込み、デモのデータ、合成の街 | T1 | T3 と並行 |
-| T3 | ジオラマの形状（純 Kotlin）: 投影、押し出し、線と面、土台、ピン、予算と間引き、せり上がりの輪の分け方、`PreviewRenderer` | T1 | T2 と並行 |
-| T4 | ホロテーブルのシーン: SceneCore への受け渡し、置き方、入力、操作盤、名前の札、情報カード、自分のピンを立てる、演出、安全、`meshprobe` と `holotest` | T2・T3 | T5 と並行 |
+| T2 | データ層: Overpass、標高タイル、Wikipedia、住所、POI の分類、キャッシュ、自分のピンの保存と取り込み、デモのデータ | T1 | T3 と並行 |
+| T3 | ジオラマの形状（純 Kotlin）: 投影、押し出し、線と面、土台、ピン、予算と間引き、せり上がりの輪の分け方、合成の街、`PreviewRenderer` | T1 | T2 と並行 |
+| T4a | ホロテーブルのシーン: SceneCore への受け渡し、置き方、演出、安全、`meshprobe` と `holotest` | T2・T3 | T5 と並行 |
+| T4b | ホロテーブルの操作: 入力の面、ピンを選ぶ、地図を動かす、操作盤、名前の札、情報カード、自分のピンを立てる | T4a | T5 と並行 |
 | T5 | 実空間ピンの中身（純 Kotlin）: 北の向き（VPS・手動・歩行）、高さ、投影、間引き、ロックオン | T2 | T4 と並行 |
-| T6 | 実空間ピンの表示: ピンの札、受け皿、AR の情報カード、方位帯、方位合わせ、HOLO 中の実空間ピン、モード切り替えの演出、`artest` | T4・T5 | — |
+| T6 | 実空間ピンの表示: ピンの札、受け皿、AR の情報カード、方位帯、方位合わせ、HOLO 中の実空間ピン、モード切り替えの演出、`artest` | T4b・T5 | — |
 | T7 | 受け入れの準備: 実機へのインストールと装着なしでできる自己診断、`device-check.sh`、受け入れの手順書、README | T6 | — |
 
 ---
