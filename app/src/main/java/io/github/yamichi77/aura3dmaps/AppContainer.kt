@@ -86,9 +86,9 @@ internal class AppContainer(context: Context) {
             isOnline = ::isOnline, demoDataset = demoDataset,
         )
     }
-    fun arPipeline(demo: Boolean, useDemoFallback: Boolean) = ArPipeline(ElevationModel(GroundElevation { position ->
-        if (useDemoFallback) null else elevationRepository.groundElevation(position, demo)
-    }))
+    fun arPipeline(demo: Boolean) = ArPipeline(ElevationModel(GroundElevation { position ->
+        elevationRepository.groundElevation(position, demo)
+    }), demoTokyo = demo)
 
     val userPinRepository by lazy { UserPinRepository(context.filesDir) }
     private val importedPins = flow {

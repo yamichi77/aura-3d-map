@@ -46,7 +46,8 @@ internal class NorthResolver(private val manual: ManualAlignment) {
                         NorthEstimate(normalizeDegrees(-HeadingAxes.YAW_TO_CLOCKWISE * it), 0.0)
                     }
                 }
-                demoNorth?.let { ResolvedNorth(NorthSource.DEMO, it) } ?: unset
+                manualEstimate?.let { ResolvedNorth(NorthSource.MANUAL, it) }
+                    ?: demoNorth?.let { ResolvedNorth(NorthSource.DEMO, it) } ?: unset
             }
             vps.isUsable(MAX_VPS_YAW_DEGREES) -> ResolvedNorth(NorthSource.VPS, vps)
             manualEstimate != null && manualEstimate.offsetDegrees.isFinite() ->

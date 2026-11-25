@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.ar
 
 import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
@@ -41,13 +42,16 @@ internal data class ArProjectionFrame(
     val elevations: Map<String, PinElevation>,
 )
 
-internal class ArPipeline(private val elevations: ElevationModel) {
+internal class ArPipeline(private val elevations: ElevationModel, demoTokyo: Boolean = false) {
+    // Keep both landmarks in the demo despite the dense POIs around Tokyo Station.
+    private val priorityPinIds = if (demoTokyo) DemoDataset.TOKYO_AR_LANDMARK_IDS else emptySet()
+
     suspend fun project(input: ArProjectionInput): ArProjectionFrame {
         val heights = elevations.resolve(
             input.position, input.pins, input.floorOffsetMeters, input.vpsMslAltitudeMeters, input.gpsMslAltitudeMeters,
         )
         val placements = ArProjection.place(input.pins, ArFix(input.position, input.eye, input.north, heights))
-        return ArProjectionFrame(input, PinDeclutter.select(placements, input.selectedPinId), placements, heights)
+        return ArProjectionFrame(input, PinDeclutter.select(placements, input.selectedPinId, priorityPinIds), placements, heights)
     }
 }
 

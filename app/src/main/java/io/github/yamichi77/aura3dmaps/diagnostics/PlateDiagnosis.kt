@@ -29,7 +29,7 @@ internal suspend fun runPlateDiagnosis(session: Session, owners: View, headPoses
             counts.reset()
             plate.setPitch(pitch)
             plate.show(true)
-            Log.i(INPUT_TAG, "platetest plate=$pitch windowSeconds=15 BEGIN")
+            Log.i(INPUT_TAG, "platetest plate=$pitch windowSeconds=15 BEGIN 今から15秒、面をタップ・ドラッグ・長押ししてください")
             delay(15_000)
             plate.show(false)
             Log.i(INPUT_TAG, "platetest plate=$pitch taps=${counts.taps} drags=${counts.drags} longPresses=${counts.holds} " +
@@ -37,6 +37,7 @@ internal suspend fun runPlateDiagnosis(session: Session, owners: View, headPoses
             // Let the first gesture scope cancel before re-enabling the surface.
             if (pitch == PlatePitch.FLAT) delay(100)
         }
+        Log.i(INPUT_TAG, "platetest done pitches=${PlatePitch.entries.size}")
     } finally {
         plate?.dispose()
         placement.dispose()
