@@ -249,7 +249,7 @@ internal class ArSession(
         val all = catalog.all().value
         val debugPois = if (debug.mode == "artest") all.filter { it.source != PoiSource.USER && it.source != PoiSource.IMPORT } else all
         val pins = realSpacePins(state.mode, debugPois, saved, enabled)
-        val selected = selection.value
+        val selected = selection.value?.let { pin -> pins.firstOrNull { it.id == pin.id } ?: pin }
         val selectedId = if (state.mode == AppMode.AR) selected?.id else app.holoController?.view?.value?.selectedPin?.id
         if (!state.hiddenForSpeed && position != null && eye != null && estimate != null) {
             request = ProjectionRequest(epoch, ArProjectionInput(
@@ -290,7 +290,8 @@ internal class ArSession(
         ) else candidateList
         val compass = CompassBandModel.layout(head?.yawDegrees, estimate, visuals.visible.map(ArPinVisual::placement))
         mutableHud.value = ArHudState(compass, visuals.visible.associate { it.placement.id to it.style.color },
-            calibration.state, candidates, estimate != null, selected, details?.takeIf { it.poi.id == selected?.id },
+            calibration.state, candidates, estimate != null, selected,
+            selected?.let { pin -> details?.takeIf { it.poi.id == pin.id }?.copy(poi = pin) },
             when (selected?.source) {
                 PoiSource.USER -> saved.any { "user:${it.id}" == selected.id && it.showInRealSpace }
                 PoiSource.IMPORT -> selected.id in enabled

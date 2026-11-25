@@ -3,6 +3,7 @@ package io.github.yamichi77.aura3dmaps.data.mvt
 import io.github.yamichi77.aura3dmaps.data.model.AreaFeature
 import io.github.yamichi77.aura3dmaps.data.model.AreaKind
 import io.github.yamichi77.aura3dmaps.data.model.BuildingFeature
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
@@ -85,9 +86,10 @@ internal object OpenMapTilesMapper {
         val footprints = buildings + buildingsInBuffer
         val heights = footprints.associate { it.id to it.heightMeters }
         val linkedPois = PoiBuildingLinker.linkByPosition(pois, footprints).map { poi ->
-            val height = heights[poi.buildingId]
+            val height = heights[poi.buildingId]?.takeIf { it > 0 }
             val importance = PoiClassifier.importance(poi.category, height, poi.tags) + poi.importance
-            poi.copy(heightMeters = height, importance = importance.coerceAtMost(1.0))
+            poi.copy(heightMeters = height, heightSource = height?.let { HeightSource.VECTOR_TILE },
+                importance = importance.coerceAtMost(1.0))
         }
         return MapFeatures(buildings, roads, rails, areas, linkedPois)
     }
@@ -115,7 +117,7 @@ internal object OpenMapTilesMapper {
         return Poi(
             "mvt:${key.z}/${key.x}/${key.y}#$identifier$suffix",
             name, TileMath.tilePoint(key, point.x, point.y, extent), category,
-            null, heightIsEstimated = false, groundElevationMeters = null, importance = rankBoost,
+            null, heightSource = null, groundElevationMeters = null, importance = rankBoost,
             tags = tags.filterKeys { it == "class" || it == "subclass" || it == "rank" }.mapValues { it.value.toString() },
             source = PoiSource.OSM,
         )

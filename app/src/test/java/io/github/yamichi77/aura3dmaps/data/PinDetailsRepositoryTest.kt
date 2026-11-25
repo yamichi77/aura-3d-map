@@ -21,7 +21,7 @@ class PinDetailsRepositoryTest {
     @get:Rule val temporary = TemporaryFolder()
     private val poi = Poi(
         "osm:node:1", "試験施設", LatLng(0.0, 0.0), PoiCategory.LANDMARK,
-        null, false, null, 0.8,
+        null, null, null, 0.8,
         mapOf(
             "wikipedia" to "ja:試験 / 地点", "addr:city" to "架空区", "addr:street" to "架空町",
             "description" to "𠮷".repeat(121), "ele" to "-2.5 m", "opening_hours" to "24/7",

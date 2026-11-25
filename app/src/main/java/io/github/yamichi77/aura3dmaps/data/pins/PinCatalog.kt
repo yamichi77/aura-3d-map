@@ -34,7 +34,7 @@ class PinCatalog(userPins: UserPinRepository, importedPins: StateFlow<List<Poi>>
         position = pin.position,
         category = PoiCategory.USER,
         heightMeters = null,
-        heightIsEstimated = false,
+        heightSource = null,
         groundElevationMeters = null,
         importance = 1.0,
         tags = if (pin.note.isBlank()) emptyMap() else mapOf("description" to pin.note),

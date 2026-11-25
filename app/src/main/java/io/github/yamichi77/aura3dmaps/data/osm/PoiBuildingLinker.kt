@@ -27,7 +27,7 @@ object PoiBuildingLinker {
     private fun buildingAt(point: LatLng, buildings: List<BuildingFeature>): BuildingFeature? =
         buildings.firstOrNull { contains(it.outline, point) }
 
-    private fun contains(ring: List<LatLng>, point: LatLng): Boolean {
+    internal fun contains(ring: List<LatLng>, point: LatLng): Boolean {
         if (ring.size < 3) return false
         var inside = false
         var previous = ring.last()

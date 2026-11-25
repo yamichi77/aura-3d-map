@@ -3,6 +3,7 @@ package io.github.yamichi77.aura3dmaps.data.osm
 import io.github.yamichi77.aura3dmaps.data.model.AreaFeature
 import io.github.yamichi77.aura3dmaps.data.model.AreaKind
 import io.github.yamichi77.aura3dmaps.data.model.BuildingFeature
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
@@ -37,7 +38,7 @@ object MapFeaturesCodec {
             row(
                 it.id, it.name, point(it.position), it.category.name, it.heightMeters, it.heightIsEstimated,
                 it.groundElevationMeters, it.importance, JSONObject(retainedPoiTags(it.tags)),
-                it.source.name, it.buildingId,
+                it.source.name, it.buildingId, it.heightSource?.name,
             )
         })).toString()
 
@@ -58,15 +59,27 @@ object MapFeaturesCodec {
                 AreaFeature(getLong(0), AreaKind.valueOf(getString(1)), getJSONArray(2).points())
             },
             pois = root.getJSONArray("p").rows {
-                val tags = getJSONObject(8)
+                val tags = getJSONObject(8).let { tags -> tags.keys().asSequence().associateWith(tags::getString) }
+                val id = getString(0)
+                val height = nullable(4, ::getDouble)
+                val heightSource = if (length() >= 12) nullable(11, ::getString)?.let(HeightSource::valueOf)
+                    else legacyHeightSource(id, height, getBoolean(5), tags)
                 Poi(
-                    getString(0), getString(1), getJSONArray(2).point(), PoiCategory.valueOf(getString(3)),
-                    nullable(4, ::getDouble), getBoolean(5), nullable(6, ::getDouble), getDouble(7),
-                    tags.keys().asSequence().associateWith(tags::getString), PoiSource.valueOf(getString(9)),
-                    nullable(10, ::getLong),
+                    id, getString(1), getJSONArray(2).point(), PoiCategory.valueOf(getString(3)),
+                    height, heightSource, nullable(6, ::getDouble), getDouble(7),
+                    tags, PoiSource.valueOf(getString(9)), nullable(10, ::getLong),
                 )
             },
         )
+    }
+
+    private fun legacyHeightSource(id: String, height: Double?, estimated: Boolean, tags: Map<String, String>) = when {
+        height == null -> null
+        estimated && HeightResolver.levelsHeight(tags) != null -> HeightSource.LEVELS
+        estimated -> HeightSource.DEFAULT
+        id.startsWith("mvt:") -> HeightSource.VECTOR_TILE
+        id.startsWith("osm:") -> HeightSource.OSM_TAG
+        else -> null
     }
 
     fun readGzip(input: InputStream): MapFeatures =

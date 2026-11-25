@@ -7,10 +7,13 @@ import io.github.yamichi77.aura3dmaps.data.SystemDataClock
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.isFresh
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
+import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileRepository
 import io.github.yamichi77.aura3dmaps.data.optionalData
 import io.github.yamichi77.aura3dmaps.data.writeAtomically
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
 import io.github.yamichi77.aura3dmaps.geo.TileKey
+import io.github.yamichi77.aura3dmaps.geo.TileMath
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +56,9 @@ class OsmTileRepository(
     internal val vectorTiles: VectorTileRepository = VectorTileRepository(
         filesDir, BuildConfig.VERSION_NAME, clock, isOnline, demoDataset,
     ),
+    internal val wikidata: WikidataClient = WikidataClient(
+        filesDir, BuildConfig.VERSION_NAME, clock, isOnline, demoDataset,
+    ),
 ) {
     private data class Request(val kind: OsmTileKind, val key: TileKey, val demo: Boolean)
 
@@ -60,6 +66,11 @@ class OsmTileRepository(
 
     suspend fun poiTile(key: TileKey, demo: Boolean = false): TileResult = tile(OsmTileKind.POI, key, demo)
     suspend fun farTile(key: TileKey, demo: Boolean = false): TileResult = tile(OsmTileKind.FAR, key, demo)
+
+    internal fun resolveLocalHeight(poi: Poi, demo: Boolean): Poi = HeightResolver.resolve(poi) {
+        val keys = TileMath.tilesCovering(poi.position, HeightResolver.TOWER_SEARCH_METERS, 14)
+        vectorTiles.loadedBuildings(keys, demo)
+    }
 
     private suspend fun tile(kind: OsmTileKind, key: TileKey, demo: Boolean): TileResult {
         require(key.z == kind.zoom && key.x in 0 until (1 shl key.z) && key.y in 0 until (1 shl key.z))

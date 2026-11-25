@@ -1,7 +1,7 @@
 package io.github.yamichi77.aura3dmaps.ar
 
 import io.github.yamichi77.aura3dmaps.data.model.Poi
-import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.osm.HeightResolver
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 
 internal fun interface GroundElevation {
@@ -61,7 +61,7 @@ internal class ElevationModel(private val ground: GroundElevation) {
             poi.id to PinElevation(
                 eyeAltitude ?: targetGround,
                 targetGround,
-                height ?: defaultHeight(poi.category),
+                height ?: HeightResolver.defaultHeight(poi.category),
                 height == null || poi.heightIsEstimated,
                 source,
             )
@@ -70,11 +70,4 @@ internal class ElevationModel(private val ground: GroundElevation) {
 
     private fun Double?.finite() = this?.takeIf(Double::isFinite)
 
-    private fun defaultHeight(category: PoiCategory): Double = when (category) {
-        PoiCategory.TOWER -> 60.0
-        PoiCategory.STATION -> 15.0
-        PoiCategory.TEMPLE_SHRINE -> 10.0
-        PoiCategory.BUILDING -> 12.0
-        else -> 5.0
-    }
 }

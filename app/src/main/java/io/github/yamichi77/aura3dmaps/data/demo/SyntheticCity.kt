@@ -102,7 +102,7 @@ object SyntheticCity {
         val pois = landmarks.filter { it.point.length() <= radiusMeters }.map { landmark ->
             val buildingIndex = buildingLandmarks.indexOf(landmark)
             Poi("demo:${landmark.key}", landmark.name, landmark.point.locate(center), landmark.category,
-                landmark.height, false, null, landmark.importance, source = PoiSource.DEMO,
+                landmark.height, null, null, landmark.importance, source = PoiSource.DEMO,
                 buildingId = if (buildingIndex >= 0) buildingIndex + 1L else null)
         }
         return MapFeatures(buildings, roads, rails, areas, pois) to pois

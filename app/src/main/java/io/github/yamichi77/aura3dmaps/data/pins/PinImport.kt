@@ -70,6 +70,6 @@ class PinImport(private val externalFilesDir: File?, private val warn: (String) 
             else -> null
         }
         val tags = if (description == null) emptyMap() else mapOf("description" to description)
-        return Poi(id, name, position, PoiCategory.IMPORTED, height, false, null, 0.9, tags, PoiSource.IMPORT)
+        return Poi(id, name, position, PoiCategory.IMPORTED, height, null, null, 0.9, tags, PoiSource.IMPORT)
     }
 }

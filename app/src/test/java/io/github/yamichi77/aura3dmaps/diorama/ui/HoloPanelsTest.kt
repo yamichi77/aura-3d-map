@@ -23,6 +23,7 @@ import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.DataStatus
 import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
@@ -46,7 +47,7 @@ class HoloPanelsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val center = LatLng(35.6812, 139.7671)
-    private val poi = Poi("building:1", "サンプルタワー", center, PoiCategory.TOWER, 38.0, true,
+    private val poi = Poi("building:1", "サンプルタワー", center, PoiCategory.TOWER, 38.0, HeightSource.LEVELS,
         null, 0.9, tags = mapOf("building:levels" to "12"), source = PoiSource.OSM)
     private val details = PinDetails(poi, "東京都千代田区丸の内", "展示室のある塔", "Wikipedia（CC BY-SA）",
         12.0, "09:00–17:00", "https://example.org/")
@@ -110,9 +111,18 @@ class HoloPanelsTest {
         compose.onNodeWithText("北東 ", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("サンプルタワー").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("TARGET INFO").assertIsDisplayed()
-        compose.onNodeWithTag("card").savePreview("holo-card")
         compose.runOnIdle { shown.value = details.copy(poi = poi.copy(id = "mvt:building:1")) }
         compose.onNodeWithText("© OpenMapTiles © OpenStreetMap contributors").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            shown.value = details.copy(poi = poi.copy(heightMeters = 21.0, heightSource = HeightSource.OSM_TAG))
+        }
+        compose.onNodeWithText("高さ 21 m（OSM）").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            shown.value = details.copy(poi = poi.copy(heightMeters = 332.6, heightSource = HeightSource.WIKIDATA))
+        }
+        compose.onNodeWithText("高さ 333 m（Wikidata）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("サンプルタワー").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("card").savePreview("holo-card")
     }
 
     @Test

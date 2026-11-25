@@ -10,10 +10,12 @@ import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.elevation.DemDecoder
 import io.github.yamichi77.aura3dmaps.data.elevation.DemTileSource
 import io.github.yamichi77.aura3dmaps.data.elevation.ElevationRepository
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
 import io.github.yamichi77.aura3dmaps.data.osm.PoiAreaRepository
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.heading.NorthSource
@@ -38,7 +40,8 @@ class ArPreviewTest {
         val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
         val tiles = OsmTileRepository(temporary.root, OverpassClient("test", transport = OverpassTransport { _, _, _ ->
             error("Tokyo demo POIs must come from assets")
-        }), demoDataset = dataset)
+        }), demoDataset = dataset, wikidata = WikidataClient(temporary.root, "test", demoDataset = dataset,
+            fetch = { _, _ -> error("Tokyo demo heights must come from assets") }))
         val elevation = ElevationRepository(
             temporary.root, DemTileSource { error("Tokyo demo DEM must come from assets") },
             decodePng = { bytes ->
@@ -61,6 +64,16 @@ class ArPreviewTest {
             assertEquals(name, pin.poi.name)
             assertTrue("$name has no label after decluttering", id in labelled)
         }
+        val tower = frame.placements.single { it.id == DemoDataset.TOKYO_TOWER_ID }
+        val skytree = frame.placements.single { it.id == DemoDataset.TOKYO_SKYTREE_ID }
+        assertEquals(HeightSource.WIKIDATA, tower.poi.heightSource)
+        assertEquals(332.6, frame.elevations.getValue(tower.id).heightMeters, 1e-6)
+        assertTrue("Tokyo Tower elevation=${tower.elevationDegrees}°", tower.elevationDegrees in 5.0..7.0)
+        val skytreeHeight = frame.elevations.getValue(skytree.id).heightMeters
+        assertEquals(HeightSource.WIKIDATA, skytree.poi.heightSource)
+        assertTrue("Tokyo Skytree height=${skytreeHeight}m", skytreeHeight >= 600.0)
+        println("Tokyo Tower elevation=${tower.elevationDegrees}°, Tokyo Skytree height=${skytreeHeight}m " +
+            "(${skytree.poi.heightSource})")
         for ((name, bearing) in listOf("north" to 0.0, "south" to 180.0)) {
             val visuals = ArSafety.filter(frame.pins, MotionState.STOPPED, true, north, Vec3.ZERO, -bearing)
             val file = File(directory, "ar-demo-tokyo-$name.png")

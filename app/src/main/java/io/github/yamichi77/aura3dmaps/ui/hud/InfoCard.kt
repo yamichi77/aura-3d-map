@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
@@ -71,10 +72,13 @@ internal fun InfoCard(
                     InfoLine(currentPosition?.let { directionAndDistance(it, poi.position) } ?: "方位・距離 不明")
                     val height = poi.heightMeters?.roundToInt()
                     val levels = poi.tags["building:levels"]?.toDoubleOrNull()?.takeIf(Double::isFinite)?.roundToInt()
-                    val heightText = when {
-                        height == null -> "高さ 不明"
-                        poi.heightIsEstimated -> "約 $height m" + (levels?.let { "（$it 階）" } ?: "")
-                        else -> "高さ $height m"
+                    val heightText = if (height == null) "高さ 不明" else when (poi.heightSource) {
+                        HeightSource.WIKIDATA -> "高さ $height m（Wikidata）"
+                        HeightSource.OSM_TAG -> "高さ $height m（OSM）"
+                        HeightSource.VECTOR_TILE -> "高さ $height m（OpenMapTiles）"
+                        HeightSource.LEVELS -> "約 $height m" + (levels?.let { "（$it 階）" } ?: "")
+                        HeightSource.DEFAULT -> "約 $height m（既定値）"
+                        null -> "高さ $height m"
                     }
                     InfoLine(heightText)
                     InfoLine((details.groundElevationMeters ?: poi.groundElevationMeters)?.let { "標高 ${it.roundToInt()} m" }

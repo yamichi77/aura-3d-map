@@ -19,10 +19,8 @@ object PoiClassifier {
 
     internal fun classify(id: String, position: LatLng, tags: Map<String, String>, far: Boolean): Poi? {
         val name = nameOf(tags) ?: return null
-        val explicitHeight = parseHeight(tags["height"])?.takeIf { it > 0 }
-        val levelsHeight = tags["building:levels"]?.toDoubleOrNull()?.times(3.2)
-            ?.takeIf { it.isFinite() && it > 0 }
-        val measuredOrLevels = explicitHeight ?: levelsHeight
+        val explicitHeight = HeightResolver.tagHeight(tags)
+        val measuredOrLevels = explicitHeight ?: HeightResolver.levelsHeight(tags)
         val tower = tags["man_made"] in OverpassQueries.towers
         if (far && !tower && (explicitHeight ?: 0.0) < 150) return null
         val category = when {
@@ -37,17 +35,10 @@ object PoiClassifier {
             far -> PoiCategory.OTHER
             else -> return null
         }
-        val height = measuredOrLevels ?: when (category) {
-            PoiCategory.TOWER -> 60.0
-            PoiCategory.STATION -> 15.0
-            PoiCategory.TEMPLE_SHRINE -> 10.0
-            PoiCategory.BUILDING -> 12.0
-            else -> if (isBuilding(tags)) 12.0 else 5.0
-        }
-        return Poi(
-            id, name, position, category, height, explicitHeight == null,
+        return HeightResolver.resolve(Poi(
+            id, name, position, category, null, null,
             parseHeight(tags["ele"]), importance(category, measuredOrLevels, tags), tags, PoiSource.OSM,
-        )
+        ))
     }
 
     internal fun importance(category: PoiCategory, heightMeters: Double?, tags: Map<String, String>) =

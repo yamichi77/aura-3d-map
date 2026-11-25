@@ -97,5 +97,5 @@ class HoloControllerTest {
     }
 
     private fun pin(id: String, source: PoiSource = PoiSource.OSM) =
-        Poi(id, "Station", fix, PoiCategory.STATION, null, false, null, 0.7, source = source)
+        Poi(id, "Station", fix, PoiCategory.STATION, null, null, null, 0.7, source = source)
 }

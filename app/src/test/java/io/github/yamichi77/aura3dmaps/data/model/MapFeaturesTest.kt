@@ -15,7 +15,7 @@ class MapFeaturesTest {
             rails = listOf(RailFeature(1, outline)),
             areas = listOf(AreaFeature(1, AreaKind.WATER, outline)),
             pois = listOf(Poi("osm:way/1", "Synthetic", point, PoiCategory.BUILDING,
-                12.0, false, null, 0.5, source = PoiSource.OSM)),
+                12.0, null, null, 0.5, source = PoiSource.OSM)),
         )
         val second = MapFeatures(
             buildings = listOf(first.buildings.single().copy(heightMeters = 30.0)),
