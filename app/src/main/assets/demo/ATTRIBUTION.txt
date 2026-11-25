@@ -1,0 +1,4 @@
+© OpenStreetMap contributors (ODbL)
+https://www.openstreetmap.org/copyright
+標高: 国土地理院 標高タイル
+https://maps.gsi.go.jp/development/demtile.html

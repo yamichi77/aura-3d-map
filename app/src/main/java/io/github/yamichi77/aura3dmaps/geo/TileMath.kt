@@ -22,6 +22,16 @@ object TileMath {
         return TileKey(z, x, row(p.lat, size))
     }
 
+    /** Fractional XYZ pixel coordinates across the entire Mercator grid. */
+    fun worldPixels(p: LatLng, z: Int, tileSize: Int): Pair<Double, Double> {
+        require(tileSize > 0)
+        val width = gridSize(z).toDouble() * tileSize
+        val x = (wrapLongitude(p.lng) + 180) / 360 * width
+        val radians = Math.toRadians(p.lat.coerceIn(-maxLatitude, maxLatitude))
+        val y = ((1 - asinh(tan(radians)) / PI) / 2 * width).coerceIn(0.0, width - 1)
+        return x to y
+    }
+
     fun bounds(t: TileKey): LatLngBounds {
         val size = gridSize(t.z)
         require(t.x in 0 until size && t.y in 0 until size)
