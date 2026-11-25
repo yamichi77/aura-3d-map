@@ -1,8 +1,13 @@
 package io.github.yamichi77.aura3dmaps.diorama.geometry
 
 import kotlin.math.min
+import kotlin.math.sqrt
 
-class MeshBuilder(private val limit: Int = Int.MAX_VALUE) {
+class MeshBuilder(
+    private val limit: Int = Int.MAX_VALUE,
+    private val maxGroundRadius: Double = Double.POSITIVE_INFINITY,
+) {
+    private val maxGroundRadiusSquared = maxGroundRadius * maxGroundRadius
     private var positions = FloatArray(96)
     private var colors = FloatArray(128)
     private var indices = IntArray(96)
@@ -24,9 +29,11 @@ class MeshBuilder(private val limit: Int = Int.MAX_VALUE) {
             colors = colors.copyOf(colors.size * 2)
         }
         val p = id * 3
-        positions[p] = point.x.toFloat()
+        val radiusSquared = point.x * point.x + point.z * point.z
+        val radialScale = if (radiusSquared > maxGroundRadiusSquared) maxGroundRadius / sqrt(radiusSquared) else 1.0
+        positions[p] = (point.x * radialScale).toFloat()
         positions[p + 1] = point.y.toFloat()
-        positions[p + 2] = point.z.toFloat()
+        positions[p + 2] = (point.z * radialScale).toFloat()
         val c = id * 4
         colors[c] = color.red
         colors[c + 1] = color.green
@@ -74,14 +81,17 @@ class MeshBuilder(private val limit: Int = Int.MAX_VALUE) {
         wallBottom: Rgba,
         wallTop: Rgba,
         roof: Rgba,
+        wallEdges: BooleanArray? = null,
     ) {
-        if (points.size < 3 || !fits(3 * points.size - 2)) return
+        val wallCount = wallEdges?.count { it } ?: points.size
+        if (points.size < 3 || !fits(2 * wallCount + points.size - 2)) return
         val offset = vertices
         for (point in points) {
             vertex(point.atHeight(bottom), wallBottom)
             vertex(point.atHeight(top), wallTop)
         }
         for (index in points.indices) {
+            if (wallEdges?.get(index) == false) continue
             val a = offset + index * 2
             val b = offset + ((index + 1) % points.size) * 2
             quad(a, a + 1, b + 1, b)
@@ -91,30 +101,34 @@ class MeshBuilder(private val limit: Int = Int.MAX_VALUE) {
 
     fun groundStrip(
         points: List<Vec2>, height: Double, width: Double, color: Rgba, closed: Boolean = false,
-    ) = ribbon(points, height, width, listOf(color, color), closed)
+        edgeMask: BooleanArray? = null,
+    ) = ribbon(points, height, width, listOf(color, color), closed, edgeMask)
 
     fun glowStrip(
         points: List<Vec2>, height: Double, width: Double, color: Rgba, closed: Boolean = false,
+        edgeMask: BooleanArray? = null,
     ) {
         val clear = color.withAlpha(0.0)
-        ribbon(points, height, width, listOf(clear, color, clear), closed)
+        ribbon(points, height, width, listOf(clear, color, clear), closed, edgeMask)
     }
 
     private fun ribbon(
         points: List<Vec2>, height: Double, width: Double, rows: List<Rgba>, closed: Boolean,
+        edgeMask: BooleanArray?,
     ) {
         if (points.size < if (closed) 3 else 2) return
         val segments = if (closed) points.size else points.lastIndex
         val lanes = rows.size - 1
-        if (!fits(segments * lanes * 2)) return
+        if (!fits((edgeMask?.count { it } ?: segments) * lanes * 2)) return
         val offset = vertices
         for (index in points.indices) {
             val point = points[index]
-            val previous = points[(index + points.lastIndex) % points.size]
+            val previousIndex = (index + points.lastIndex) % points.size
+            val previous = points[previousIndex]
             val next = points[(index + 1) % points.size]
             val miter = when {
-                !closed && index == 0 -> normal(next - point)
-                !closed && index == points.lastIndex -> normal(point - previous)
+                (!closed && index == 0) || edgeMask?.get(previousIndex) == false -> normal(next - point)
+                (!closed && index == points.lastIndex) || edgeMask?.get(index) == false -> normal(point - previous)
                 else -> join(normal(point - previous), normal(next - point))
             }
             for ((row, color) in rows.withIndex()) {
@@ -123,6 +137,7 @@ class MeshBuilder(private val limit: Int = Int.MAX_VALUE) {
             }
         }
         for (index in 0 until segments) {
+            if (edgeMask?.get(index) == false) continue
             val a = offset + index * rows.size
             val b = offset + ((index + 1) % points.size) * rows.size
             for (lane in 0 until lanes) quad(a + lane, a + lane + 1, b + lane + 1, b + lane)

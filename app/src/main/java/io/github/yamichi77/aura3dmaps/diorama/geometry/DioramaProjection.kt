@@ -24,10 +24,7 @@ class DioramaProjection(val view: DioramaView) {
     private val cosAngle = cos(angle)
     private val sinAngle = sin(angle)
     val scale = view.tableRadius / view.radiusMeters
-    val verticalExaggeration = when {
-        view.radiusMeters < 300 -> 1.0 + 0.6 * ((view.radiusMeters - 150) / 150).coerceAtLeast(0.0)
-        else -> 1.6 + 0.8 * ((view.radiusMeters - 300) / 300).coerceAtMost(1.0)
-    }
+    val verticalExaggeration = 1.0 + 0.4 * ((view.radiusMeters - 300) / 300).coerceIn(0.0, 1.0)
 
     fun project(position: LatLng, heightMeters: Double = 0.0): Vec3 {
         val point = mapPoint(position) * scale
@@ -46,7 +43,10 @@ class DioramaProjection(val view: DioramaView) {
     }
 
     fun tableHeight(heightMeters: Double): Double =
-        (heightMeters * scale * verticalExaggeration).coerceIn(0.0, 0.30)
+        tableHeight(heightMeters, 1.0)
+
+    internal fun tableHeight(heightMeters: Double, heightScale: Double): Double =
+        (heightMeters * scale * verticalExaggeration * heightScale).coerceIn(0.0, 0.25)
 
     // Keep map precision in meters for clipping, area and simplification.
     internal fun mapPoint(position: LatLng): Vec2 = mapPoint(GeoMath.toEnu(view.center, position))

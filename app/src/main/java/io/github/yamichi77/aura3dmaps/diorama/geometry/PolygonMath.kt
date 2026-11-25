@@ -23,6 +23,17 @@ object PolygonMath {
     fun counterClockwise(points: List<Vec2>): List<Vec2> =
         if (signedArea(points) < 0) points.asReversed() else points
 
+    // Test in map meters, before converting the clipped footprint to float vertices.
+    internal fun followsOutline(start: Vec2, end: Vec2, outline: List<Vec2>): Boolean {
+        val toleranceSquared = 1e-14
+        return outline.indices.any { index ->
+            val a = outline[index]
+            val b = outline[(index + 1) % outline.size]
+            distanceSquaredToSegment(start, a, b) <= toleranceSquared &&
+                distanceSquaredToSegment(end, a, b) <= toleranceSquared
+        }
+    }
+
     fun area(points: List<Vec2>): Double = abs(signedArea(points))
 
     private fun signedArea(points: List<Vec2>): Double {
