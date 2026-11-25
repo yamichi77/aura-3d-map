@@ -3,18 +3,36 @@ package io.github.yamichi77.aura3dmaps.diagnostics
 import android.util.Log
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloAreaSource
+import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
+import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
+import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec2
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloController
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloInteraction
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloBuildStats
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloTableScene
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.last
 
 internal const val PROBE_TAG = "Aura3dProbe"
 
-internal suspend fun runHoloDiagnosis(scene: HoloTableScene, source: HoloAreaSource, options: DebugLaunchOptions) {
+internal suspend fun runHoloDiagnosis(
+    scene: HoloTableScene,
+    source: HoloAreaSource,
+    options: DebugLaunchOptions,
+    holo: HoloController,
+    interaction: HoloInteraction,
+    userPins: UserPinRepository,
+    catalog: PinCatalog,
+) {
     var passed = 0
     var failed = 0
     var lastBuild: HoloBuildStats? = null
@@ -22,11 +40,12 @@ internal suspend fun runHoloDiagnosis(scene: HoloTableScene, source: HoloAreaSou
     var view = HoloViewState(DemoDataset.TOKYO_CENTER)
 
     suspend fun installView(next: HoloViewState) {
+        scene.setView(next)
         scene.prepareView(next)
         scene.setLoading(true)
         try {
             val features = source.observe(next, demo = true).last().features
-            lastBuild = scene.replaceContent(next, features, features.pois)
+            lastBuild = scene.replaceContent(next, features, features.pois + catalog.all().value)
         } finally {
             scene.setLoading(false)
         }
@@ -79,6 +98,57 @@ internal suspend fun runHoloDiagnosis(scene: HoloTableScene, source: HoloAreaSou
     for (shift in 1..4) {
         view = view.copy(center = GeoMath.fromEnu(DemoDataset.TOKYO_CENTER, 100.0 * shift, 0.0))
         step("shift-${shift * 100}m") { installView(view); delay(650) }
+    }
+    if (step("interaction-ready") {
+            view = holo.view.value
+            installView(view)
+            delay(650)
+        }) {
+        try {
+            val (cardMillis, measured) = frames.measure {
+                val poi = checkNotNull(scene.renderedPins().firstOrNull()).poi
+                val start = System.nanoTime()
+                holo.pick(poi)
+                withTimeout(2_000) {
+                    while (interaction.drawnPinId != poi.id) delay(10)
+                }
+                val cardTime = (System.nanoTime() - start) / 1_000_000.0
+                holo.pick(poi)
+                check(holo.view.value.selectedPin == null)
+                coroutineScope {
+                    val landed = async(start = CoroutineStart.UNDISPATCHED) { holo.pinPlaced.first() }
+                    interaction.placePin(Vec2(0.06, 0.05))
+                    val saved = withTimeout(2_000) { userPins.pins.first { it.isNotEmpty() }.single() }
+                    check(saved.showInRealSpace)
+                    val id = "user:${saved.id}"
+                    withTimeout(2_000) { catalog.all().first { pins -> pins.any { it.id == id } } }
+                    installView(view)
+                    check(withTimeout(2_000) { landed.await() }.pinId == id)
+                    withTimeout(2_000) { while (interaction.drawnPinId != id) delay(10) }
+                    interaction.requestDelete(checkNotNull(holo.view.value.selectedPin))
+                    withTimeout(2_000) {
+                        userPins.pins.first { it.isEmpty() }
+                        catalog.all().first { pins -> pins.none { it.id == id } }
+                        holo.view.first { it.selectedPin == null }
+                    }
+                    installView(view)
+                    check(scene.renderedPins().none { it.poi.id == id })
+                }
+                cardTime
+            }
+            val pass = measured.count > 0 && measured.max <= 50
+            if (pass) passed++ else failed++
+            Log.i(PROBE_TAG, String.format(Locale.ROOT,
+                "holotest step=interaction cardMillis=%.2f frameMax=%.2f %s",
+                cardMillis, measured.max, if (pass) "PASS" else "FAIL"))
+        } catch (error: CancellationException) {
+            if (error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+            failed++
+            Log.w(PROBE_TAG, "holotest step=interaction cardMillis=NaN frameMax=NaN FAIL timeout")
+        } catch (error: Exception) {
+            failed++
+            Log.w(PROBE_TAG, "holotest step=interaction cardMillis=NaN frameMax=NaN FAIL", error)
+        }
     }
     step("disappear") {
         scene.showHolo(false)

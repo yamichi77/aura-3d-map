@@ -1,18 +1,25 @@
 package io.github.yamichi77.aura3dmaps.diorama.scene
 
+import android.view.View
 import androidx.xr.runtime.Session
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.DataStatus
 import io.github.yamichi77.aura3dmaps.app.ModeController
+import io.github.yamichi77.aura3dmaps.data.PinDetailsRepository
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
+import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diagnostics.runHoloDiagnosis
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -20,39 +27,60 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Owns the table for one resumed Full Space session. */
 internal class HoloSceneSession(
     private val session: Session,
+    private val owners: View,
     private val options: DebugLaunchOptions,
-    private val controller: ModeController,
+    private val app: ModeController,
     private val source: HoloAreaSource,
+    private val userPins: UserPinRepository,
     private val pinCatalog: PinCatalog,
+    private val details: PinDetailsRepository,
     private val cachedPosition: suspend () -> LatLng?,
 ) {
+    private var lastBuildStart = 0L
+
     suspend fun run() {
-        val scene = HoloTableScene(session, controller.headPose, options.useVertexColors)
+        val scene = HoloTableScene(session, app.headPose, options.useVertexColors)
         try {
             coroutineScope {
-                val motion = launch(start = CoroutineStart.UNDISPATCHED) {
-                    controller.state.map { it.motion }.distinctUntilChanged().collect(scene::updateMotion)
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    app.state.map { it.motion }.distinctUntilChanged().collect(scene::updateMotion)
                 }
-                val animation = launch { scene.animate() }
-                if (options.mode == "holotest") {
-                    runHoloDiagnosis(scene, source, options)
-                    motion.cancel()
-                    animation.cancel()
+                launch { scene.animate() }
+                val diagnostic = options.mode == "holotest"
+                val holo = if (diagnostic) HoloController(HoloViewState(DemoDataset.TOKYO_CENTER))
+                    else app.holoController ?: initializeView()
+                scene.setView(holo.view.value)
+                val interaction = HoloInteraction(this, session, owners, options.platePitch, scene, app, holo,
+                    userPins, details, { options.demoTokyo || app.state.value.holoNoFix }, diagnostic)
+                scene.interaction = interaction
+                interaction.initialize()
+
+                if (diagnostic) {
+                    runHoloDiagnosis(scene, source, options, holo, interaction, userPins, pinCatalog)
+                    coroutineContext.cancelChildren()
                     return@coroutineScope
                 }
+
+                scene.initialize()
                 launch {
-                    controller.state.map { it.location }.distinctUntilChanged().collect(scene::updateLocation)
+                    app.state.map { it.location }.distinctUntilChanged().collect { sample ->
+                        scene.updateLocation(sample)
+                        if (sample != null) {
+                            holo.positionAvailable(LatLng(sample.latitude, sample.longitude))
+                            app.updateHoloNoFix(false)
+                        }
+                    }
                 }
                 launch {
-                    controller.state.map { it.mode }.distinctUntilChanged().collectLatest {
+                    app.state.map { it.mode }.distinctUntilChanged().collectLatest {
                         if (it == AppMode.HOLO) {
                             scene.recenter()
                             scene.showHolo(true)
@@ -61,9 +89,8 @@ internal class HoloSceneSession(
                         }
                     }
                 }
-                scene.initialize()
-                controller.state.map { it.mode }.distinctUntilChanged().collectLatest { mode ->
-                    if (mode == AppMode.HOLO) loadArea(scene)
+                app.state.map { it.mode to it.hiddenForSpeed }.distinctUntilChanged().collectLatest { (mode, fast) ->
+                    if (mode == AppMode.HOLO && !fast) renderArea(scene, holo)
                 }
             }
         } finally {
@@ -71,50 +98,80 @@ internal class HoloSceneSession(
         }
     }
 
-    private suspend fun loadArea(scene: HoloTableScene) {
-        val livePositions = controller.state.map { it.position }.filterNotNull()
-        val live = if (options.demoTokyo) null else withTimeoutOrNull(5_000) { livePositions.first() }
-        val last = if (!options.demoTokyo && live == null) {
-            controller.lastKnownPosition ?: withTimeoutOrNull(500) { cachedPosition() }
-        } else null
-        val center = live ?: last ?: DemoDataset.TOKYO_CENTER
-        val noFix = !options.demoTokyo && live == null && last == null
-        controller.updateHoloNoFix(noFix)
-        coroutineScope {
-            // The first real fix can replace a provisional center. Later GPS changes move only the marker.
-            val initial = launch { renderArea(scene, center, options.demoTokyo || noFix) }
-            if (!options.demoTokyo && live == null) {
-                val recovered = livePositions.first()
-                initial.cancel()
-                initial.join()
-                controller.updateHoloNoFix(false)
-                renderArea(scene, recovered, demo = false)
-            }
+    private suspend fun initializeView(): HoloController {
+        val live = if (options.demoTokyo) null else withTimeoutOrNull(5_000) {
+            app.state.map { it.position }.filterNotNull().first()
         }
+        val last = if (!options.demoTokyo && live == null) {
+            app.lastKnownPosition ?: withTimeoutOrNull(500) { cachedPosition() }
+        } else null
+        val missing = !options.demoTokyo && live == null && last == null
+        val center = live ?: last ?: DemoDataset.TOKYO_CENTER
+        app.updateHoloNoFix(missing)
+        return HoloController(HoloViewState(center, options.holoRadius, options.holoRotation, noFix = missing),
+            waitingForFirstFix = !options.demoTokyo && live == null)
+            .also { app.holoController = it }
     }
 
-    private suspend fun renderArea(scene: HoloTableScene, center: LatLng, demo: Boolean) {
-        val view = HoloViewState(center, options.holoRadius, options.holoRotation)
-        scene.prepareView(view)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun renderArea(scene: HoloTableScene, holo: HoloController) = coroutineScope {
+        val target = MutableStateFlow(Area(holo.view.value.center, holo.view.value.radiusMeters))
+        launch {
+            holo.view.map { Area(it.center, it.radiusMeters) to (it.drag != null) }.distinctUntilChanged()
+                .collect { (area, dragging) -> if (!dragging) target.value = area }
+        }
+        launch {
+            // The root follows every input. Only request a new center on this cadence while dragging.
+            while (true) {
+                delay(UPDATE_MILLIS)
+                val view = holo.view.value
+                if (view.drag != null) target.value = Area(view.displayCenter(), view.radiusMeters)
+            }
+        }
+        val demo = app.state.map { options.demoTokyo || it.holoNoFix }.distinctUntilChanged()
         try {
-            source.observe(view, demo)
-                .onEach {
-                    scene.setLoading(it.loadingTiles > 0)
-                    controller.updateDataStatus(when {
-                        it.loadingTiles > 0 -> DataStatus.LINK
-                        it.offline || it.failedTiles > 0 -> DataStatus.OFFLINE
-                        else -> DataStatus.OK
-                    })
-                }
-                .filter { it.loadingTiles == 0 || it.features != MapFeatures() }
-                .map { it.features }.distinctUntilChanged()
-                .combine(pinCatalog.all()) { features, pins ->
-                    features to (features.pois + pins.filter { it.source == PoiSource.USER || it.source == PoiSource.IMPORT })
+            combine(target, demo) { area, offlineDemo -> area to offlineDemo }.flatMapLatest { (area, offlineDemo) ->
+                source.observe(area.view(), offlineDemo).map { area to it }
+            }.map { (area, snapshot) ->
+                val loading = snapshot.loadingTiles > 0
+                scene.setLoading(loading)
+                app.updateDataStatus(when {
+                    loading -> DataStatus.LINK
+                    snapshot.offline || snapshot.failedTiles > 0 -> DataStatus.OFFLINE
+                    else -> DataStatus.OK
+                })
+                Triple(area, snapshot.features, !loading)
+            }.filter { (_, features, finished) -> finished || features != MapFeatures() }
+                .map { (area, features) -> area to features }.distinctUntilChanged()
+                .combine(pinCatalog.all()) { (area, features), pins ->
+                    Triple(area, features, features.pois + pins.filter { it.source == PoiSource.USER || it.source == PoiSource.IMPORT })
                 }
                 .distinctUntilChanged().conflate()
-                .collect { (features, pins) -> scene.replaceContent(view, features, pins) }
+                .collect { (area, features, pins) ->
+                    fun isRelevant(): Boolean {
+                        val latest = holo.view.value
+                        return area.radius == latest.radiusMeters && (latest.drag != null || area.center == latest.center)
+                    }
+                    val remaining = UPDATE_MILLIS - (System.nanoTime() - lastBuildStart) / 1_000_000
+                    if (remaining > 0) delay(remaining)
+                    if (!isRelevant()) return@collect
+                    val view = area.view()
+                    scene.prepareView(view)
+                    if (!isRelevant()) return@collect
+                    lastBuildStart = System.nanoTime()
+                    scene.replaceContent(view, features, pins, ::isRelevant)
+                }
         } finally {
             scene.setLoading(false)
         }
+    }
+
+    private data class Area(val center: LatLng, val radius: Int) {
+        // Rotating a circular map is a pose change. Geometry stays north-up in its own coordinates.
+        fun view() = HoloViewState(center, radius)
+    }
+
+    private companion object {
+        const val UPDATE_MILLIS = 250L
     }
 }

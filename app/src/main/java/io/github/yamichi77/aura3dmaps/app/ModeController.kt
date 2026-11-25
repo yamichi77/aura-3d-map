@@ -3,6 +3,7 @@ package io.github.yamichi77.aura3dmaps.app
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloController
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.location.LocationRepository
 import io.github.yamichi77.aura3dmaps.location.LocationSample
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.update
 class ModeController(private val settings: AppSettings, startMode: AppMode? = null) : ViewModel() {
     private val mutableState = MutableStateFlow(AppState(mode = startMode ?: settings.lastMode))
     val state: StateFlow<AppState> = mutableState.asStateFlow()
+
+    internal var holoController: HoloController? = null
 
     private val mutableHeadPose = MutableStateFlow<HeadPose?>(null)
     internal val headPose = mutableHeadPose.asStateFlow()
