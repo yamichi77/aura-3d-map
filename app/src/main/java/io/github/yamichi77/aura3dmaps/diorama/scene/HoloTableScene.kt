@@ -3,6 +3,7 @@ package io.github.yamichi77.aura3dmaps.diorama.scene
 import androidx.compose.runtime.withFrameNanos
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.scene
@@ -13,13 +14,27 @@ import io.github.yamichi77.aura3dmaps.diorama.geometry.DioramaGeometryBuilder
 import io.github.yamichi77.aura3dmaps.diorama.geometry.DioramaProjection
 import io.github.yamichi77.aura3dmaps.diorama.geometry.GeometryStats
 import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshData
+import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshPalette
+import io.github.yamichi77.aura3dmaps.diorama.geometry.PinMesher
+import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec2
+import io.github.yamichi77.aura3dmaps.diorama.geometry.annulus
+import io.github.yamichi77.aura3dmaps.diorama.geometry.mesh
+import io.github.yamichi77.aura3dmaps.diorama.input.PickablePin
+import io.github.yamichi77.aura3dmaps.diorama.input.PlateGestureState
+import io.github.yamichi77.aura3dmaps.diorama.ui.HoloCardPanel
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
 import io.github.yamichi77.aura3dmaps.location.LocationSample
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal data class HoloBuildStats(
@@ -32,12 +47,17 @@ internal data class HoloBuildStats(
     val triangles get() = geometry.triangleCount + baseTriangles
 }
 
+internal data class RenderedPin(val poi: Poi, val base: Vec3, val head: Vec3) {
+    fun pickable() = PickablePin(poi.id, base, head)
+}
+
 internal class HoloTableScene(
     private val session: Session,
-    headPoses: StateFlow<HeadPose?>,
+    private val headPoses: StateFlow<HeadPose?>,
     private val useVertexColors: Boolean,
 ) {
-    private val tableRoot = group("tableRoot", session.scene.activitySpace).apply { setEnabled(false) }
+    val tableRoot = group("tableRoot", session.scene.activitySpace).apply { setEnabled(false) }
+    private val recentering = Mutex()
     private val placement = TablePlacement(session, tableRoot, headPoses)
     private val materials = MeshLayerEntity.Materials(session)
     private val base = group("base", tableRoot)
@@ -45,6 +65,23 @@ internal class HoloTableScene(
     private val details = group("ticks and projection", base)
     private val currentLocation = group("currentLocation", tableRoot).apply { setEnabled(false) }
     private val ripples = group("ripples", tableRoot)
+    private val selection = group("Selected pin", tableRoot).apply { setEnabled(false) }
+    private lateinit var selectionHead: Entity
+    private lateinit var aimRing: Entity
+    private lateinit var leader: List<Entity>
+    private var aim: Pair<Vec2, Long>? = null
+    private val pendingDrops = mutableMapOf<String, Double?>()
+    var interaction: HoloInteraction? = null
+    val interactive get() = baseReady && readyToPlace && wantsHolo && visibility.enabled
+    var displayedRotation = 0.0
+        private set
+    private var desiredView: HoloViewState? = null
+    private var rotationFrom = 0.0
+    private var rotationTo = 0.0
+    private var rotationStart = 0L
+    private var contentOffset = Vec3.ZERO
+    private var contentYaw = 0.0
+    private var edgeRevealStart = 0L
     private val rim = mutableListOf<Entity>()
     private lateinit var outerDash: Entity
     private lateinit var sweep: Entity
@@ -95,14 +132,32 @@ internal class HoloTableScene(
             val node = checkNotNull(uploads.layer(ripples, landingMesh)).apply { setEnabled(false) }
             pinRipples += LandingRipple(node)
         }
+        val effects = withContext(Dispatchers.Default) {
+            val selected = PinMesher.selectionMarker()
+            val reticle = mesh { annulus(Vec3.ZERO, 1.0, 0.94, 40, MeshPalette.amber.withAlpha(0.75)) }
+            val line = mesh {
+                val color = MeshPalette.magenta.withAlpha(0.60)
+                crossStrip(Vec3.ZERO, Vec3(1.0, 0.0, 0.0), 0.0012, color, color)
+            }
+            baseTriangles += reticle.triangleCount + 2 * line.triangleCount +
+                selected.stemMesh.triangleCount + selected.headMesh.triangleCount
+            listOf(selected.stemMesh, selected.headMesh, reticle, line).map { it.pack(useVertexColors) }
+        }
+        uploads.layer(selection, effects[0])
+        selectionHead = checkNotNull(uploads.layer(selection, effects[1]))
+        aimRing = checkNotNull(uploads.layer(tableRoot, effects[2])).apply { setEnabled(false) }
+        leader = List(2) {
+            checkNotNull(uploads.layer(tableRoot, effects[3])).apply { setEnabled(false) }
+        }
         baseMaxLayerMillis = uploads.maxMillis
         baseReady = true
         refreshLocation()
         refreshVisibility()
     }
 
-    suspend fun recenter() {
+    suspend fun recenter() = recentering.withLock {
         readyToPlace = false
+        interaction?.refreshAvailability()
         setPhase(HoloPhase.HIDDEN)
         tableRoot.setEnabled(false)
         placement.recenter()
@@ -137,7 +192,7 @@ internal class HoloTableScene(
 
     private fun refreshLocation() {
         if (!baseReady) return
-        val projection = content?.projection
+        val projection = content?.let(::displayedProjection)
         val position = if (projection != null) location?.let { projection.project(LatLng(it.latitude, it.longitude)) }
             ?.takeIf { it.length() <= projection.view.tableRadius } else null
         currentLocation.setEnabled(position != null)
@@ -151,6 +206,74 @@ internal class HoloTableScene(
         }
     }
 
+    private fun displayedCenter(current: Content) = desiredView
+        ?.takeIf { it.radiusMeters == current.view.radiusMeters }?.displayCenter() ?: current.view.center
+
+    private fun displayedProjection(current: Content) = DioramaProjection(current.view.geometryView().copy(
+        center = displayedCenter(current), rotationDegrees = displayedRotation))
+
+    fun positionAt(point: Vec2): LatLng? = content?.let { displayedProjection(it).unproject(point.x, point.y) }
+
+    fun setView(view: HoloViewState) {
+        val previous = desiredView
+        desiredView = view
+        if (previous == null) {
+            displayedRotation = view.rotationDegrees
+            rotationTo = displayedRotation
+        } else if (previous.rotationDegrees != view.rotationDegrees) {
+            rotationFrom = displayedRotation
+            val delta = ((view.rotationDegrees - displayedRotation) % 360 + 540) % 360 - 180
+            rotationTo = rotationFrom + delta
+            rotationStart = System.nanoTime()
+        }
+        if (baseReady && content != null) {
+            applyContentPose()
+            if (previous?.selectedPin?.id != view.selectedPin?.id) {
+                renderedPins().firstOrNull { it.poi.id == view.selectedPin?.id }?.let { ripple(it.base, seconds()) }
+                lastPinFrame = 0
+            }
+        }
+    }
+
+    private fun applyContentPose() {
+        val current = content ?: return
+        val offset = displayedProjection(current).project(current.view.center)
+        val yaw = displayedRotation - current.view.rotationDegrees
+        if (offset == contentOffset && yaw == contentYaw) return
+        contentOffset = offset
+        contentYaw = yaw
+        current.root.setPose(yawPose(yaw, offset))
+        northGroup.setPose(yawPose(displayedRotation))
+        refreshLocation()
+    }
+
+    fun eyeInTable(): Vec3? = headPoses.value?.perceptionPosition?.let {
+        session.scene.perceptionSpace.transformPoseTo(Pose(it), tableRoot).translation.toVec3()
+    }
+
+    fun renderedPins(): List<RenderedPin> = content?.pins.orEmpty().mapNotNull { pin ->
+        if (!pin.landed) null else RenderedPin(pin.poi, toTable(pin.basePosition), toTable(pin.headPosition + pin.headOffset))
+    }.filter { hypot(it.base.x, it.base.z) <= 0.40 }
+
+    private fun toTable(position: Vec3): Vec3 {
+        val yaw = Math.toRadians(contentYaw)
+        return contentOffset + Vec3(
+            cos(yaw) * position.x + sin(yaw) * position.z, position.y,
+            -sin(yaw) * position.x + cos(yaw) * position.z,
+        )
+    }
+
+    fun aimAt(point: Vec2?) {
+        aim = point?.let { it to System.nanoTime() }
+        if (baseReady && point == null) aimRing.setEnabled(false)
+    }
+
+    fun queueDrop(id: String) {
+        pendingDrops[id] = null
+    }
+
+    private fun seconds(now: Long = System.nanoTime()) = (now - clockStart) / 1_000_000_000.0
+
     suspend fun prepareView(view: HoloViewState) {
         val oldView = content?.view ?: return
         if (oldView.radiusMeters == view.radiusMeters || phase == HoloPhase.HIDDEN ||
@@ -159,7 +282,13 @@ internal class HoloTableScene(
         while (phase == HoloPhase.ZOOM_OUT) withFrameNanos { }
     }
 
-    suspend fun replaceContent(view: HoloViewState, features: MapFeatures, pois: List<Poi>): HoloBuildStats {
+    suspend fun replaceContent(
+        view: HoloViewState,
+        features: MapFeatures,
+        pois: List<Poi>,
+        shouldInstall: () -> Boolean = { true },
+    ): HoloBuildStats? {
+        val poisById = pois.associateBy(Poi::id)
         val built = withContext(Dispatchers.Default) {
             val start = System.nanoTime()
             val geometry = DioramaGeometryBuilder.build(features, pois, view.geometryView())
@@ -175,10 +304,11 @@ internal class HoloTableScene(
             )
             val grid = geometry.grid.pack(useVertexColors)
             val pins = geometry.pins.map {
-                PackedPin(it.base, it.head, it.stemMesh.pack(useVertexColors), it.headMesh.pack(useVertexColors))
+                PackedPin(poisById.getValue(it.id), it.base, it.head, it.stemMesh.pack(useVertexColors), it.headMesh.pack(useVertexColors))
             }
             Prepared(rings, layers, grid, pins, geometry.stats, (System.nanoTime() - start) / 1_000_000.0)
         }
+        if (!shouldInstall()) return null
         // Assemble off-screen and switch parents in the same main-thread turn.
         val root = group("contentRoot", tableRoot).apply { setEnabled(false) }
         val uploads = Uploads()
@@ -194,12 +324,20 @@ internal class HoloTableScene(
                 val node = group("pin $index", root)
                 uploads.layer(node, pin.stem)
                 val head = checkNotNull(uploads.layer(node, pin.head, Pose(pin.headPosition.toVector3())))
-                Pin(node, head, pin.basePosition, pin.headPosition, landed = phase != HoloPhase.APPEARING)
+                Pin(pin.poi, node, head, pin.basePosition, pin.headPosition,
+                    landed = phase != HoloPhase.APPEARING && pin.poi.id !in pendingDrops)
             }
+            if (!shouldInstall()) return null
             val old = content
-            content = Content(view, DioramaProjection(view.geometryView()), root, rings, map, grid, pins)
+            content = Content(view, root, rings, map, grid, pins)
+            edgeRevealStart = if (phase == HoloPhase.VISIBLE && desiredView?.drag == null &&
+                old?.view?.radiusMeters == view.radiusMeters && old.view.center != view.center
+            ) System.nanoTime() else 0L
+            contentOffset = Vec3.ZERO
+            contentYaw = 0.0
+            applyContentPose()
             committed = true
-            northGroup.setPose(yawPose(view.rotationDegrees))
+            northGroup.setPose(yawPose(displayedRotation))
             refreshLocation()
             if (phase == HoloPhase.ZOOM_WAIT) setPhase(HoloPhase.ZOOM_IN)
             appliedPhase = null
@@ -219,6 +357,7 @@ internal class HoloTableScene(
     }
 
     private fun refreshVisibility() {
+        interaction?.refreshAvailability()
         if (!visibility.enabled || !readyToPlace || !baseReady) {
             tableRoot.setEnabled(false)
             setPhase(HoloPhase.HIDDEN)
@@ -267,7 +406,25 @@ internal class HoloTableScene(
         val transitioning = phase != HoloPhase.VISIBLE && phase != HoloPhase.ZOOM_WAIT
         if (transitioning || appliedPhase != phase) applyTransition(elapsed)
         appliedPhase = phase
-        val seconds = (now - clockStart) / 1_000_000_000.0
+        if (edgeRevealStart != 0L) {
+            val progress = ((now - edgeRevealStart) / 180_000_000.0).coerceIn(0.0, 1.0)
+            content?.rings?.lastOrNull()?.setAlpha((0.72 + 0.28 * progress).toFloat())
+            if (progress == 1.0) edgeRevealStart = 0L
+        }
+        if (rotationStart != 0L) {
+            val progress = ((now - rotationStart) / 300_000_000.0).coerceIn(0.0, 1.0)
+            val eased = progress * progress * (3 - 2 * progress)
+            displayedRotation = rotationFrom + (rotationTo - rotationFrom) * eased
+            applyContentPose()
+            if (progress == 1.0) rotationStart = 0
+        }
+        val seconds = seconds(now)
+        aim?.let { (point, start) ->
+            val progress = ((now - start) / (PlateGestureState.HOLD_MILLIS * 1_000_000.0)).coerceIn(0.0, 1.0)
+            aimRing.setPose(Pose(point.atHeight(0.0025).toVector3()))
+            aimRing.setScale((0.035 - 0.030 * progress).toFloat())
+            if (!aimRing.isEnabled(includeParents = false)) aimRing.setEnabled(true)
+        }
         outerDash.setPose(yawPose(-HoloAnimator.spin(seconds, 40.0)))
         sweep.setPose(yawPose(-HoloAnimator.spin(seconds, 8.0)))
         if (loading) loadingArc.setPose(yawPose(-HoloAnimator.spin(seconds, 1.2)))
@@ -278,6 +435,8 @@ internal class HoloTableScene(
         }
         if (now - lastPinFrame >= HoloAnimator.PIN_UPDATE_NANOS) {
             updatePins(seconds, elapsed)
+            updateSelection()
+            interaction?.updateLabels(renderedPins(), eyeInTable())
             lastPinFrame = now
         }
         for (ripple in pinRipples) {
@@ -319,26 +478,91 @@ internal class HoloTableScene(
 
     private fun updatePins(seconds: Double, elapsed: Double) {
         content?.pins?.forEachIndexed { index, pin ->
-            val drop = if (phase == HoloPhase.APPEARING) HoloAnimator.pinFallHeight(elapsed, index) else 0.0
-            if (phase == HoloPhase.APPEARING) pin.root.setPose(Pose(Vector3(0f, drop.toFloat(), 0f)))
+            val id = pin.poi.id
+            val placed = id in pendingDrops
+            val drop = when {
+                placed -> {
+                    val start = pendingDrops[id] ?: seconds.also { pendingDrops[id] = it }
+                    val progress = ((seconds - start) / 0.24).coerceIn(0.0, 1.0)
+                    0.06 * (1 - progress * progress)
+                }
+                phase == HoloPhase.APPEARING -> HoloAnimator.pinFallHeight(elapsed, index)
+                else -> 0.0
+            }
+            if (pin.drop != drop) {
+                pin.root.setPose(Pose(Vector3(0f, drop.toFloat(), 0f)))
+                pin.drop = drop
+            }
             val bob = if (drop > 0.0) 0.0 else HoloAnimator.pinBob(seconds, index)
-            pin.head.setPose(yawPose(HoloAnimator.spin(seconds, 6.0) + index * 23,
-                pin.headPosition + Vec3(0.0, bob, 0.0)))
-            if (!pin.landed && (phase == HoloPhase.VISIBLE ||
-                    phase == HoloPhase.APPEARING && elapsed >= HoloAnimator.pinLandingTime(index))) {
+            pin.headOffset = Vec3(0.0, drop + bob, 0.0)
+            pin.spin = HoloAnimator.spin(seconds, 6.0) + index * 23
+            pin.head.setPose(yawPose(pin.spin, pin.headPosition + Vec3(0.0, bob, 0.0)))
+            if (!pin.landed && (placed && drop == 0.0 || !placed && (phase == HoloPhase.VISIBLE ||
+                    phase == HoloPhase.APPEARING && elapsed >= HoloAnimator.pinLandingTime(index)))) {
                 pin.landed = true
-                val ripple = pinRipples[nextRipple]
-                nextRipple = (nextRipple + 1) % pinRipples.size
-                ripple.start = seconds
-                ripple.entity.setPose(Pose((pin.basePosition + Vec3(0.0, 0.001, 0.0)).toVector3()))
-                ripple.entity.setEnabled(true)
+                ripple(toTable(pin.basePosition), seconds)
+                if (placed) {
+                    pendingDrops.remove(id)
+                    interaction?.pinLanded(PinPlaced(id, toTable(pin.headPosition + pin.headOffset)))
+                }
             }
         }
     }
 
+    private fun ripple(base: Vec3, seconds: Double) {
+        val ripple = pinRipples[nextRipple]
+        nextRipple = (nextRipple + 1) % pinRipples.size
+        ripple.start = seconds
+        ripple.entity.setPose(Pose((base + Vec3(0.0, 0.001, 0.0)).toVector3()))
+        ripple.entity.setScale(0.001f)
+        ripple.entity.setAlpha(1f)
+        ripple.entity.setEnabled(true)
+    }
+
+    private fun updateSelection() {
+        val id = desiredView?.selectedPin?.id
+        val pins = content?.pins.orEmpty()
+        val selected = pins.firstOrNull { it.poi.id == id }
+            ?.takeIf { toTable(it.basePosition).let { base -> hypot(base.x, base.z) <= 0.40 } }
+            ?.takeIf { interactive && (it.landed || it.poi.id in pendingDrops) }
+        for (pin in pins) {
+            val enabled = pin !== selected
+            if (pin.root.isEnabled(includeParents = false) != enabled) pin.root.setEnabled(enabled)
+        }
+        if (selection.isEnabled(includeParents = false) != (selected != null)) selection.setEnabled(selected != null)
+        if (selected != null) {
+            val base = toTable(selected.basePosition + Vec3(0.0, selected.drop, 0.0))
+            val head = toTable(selected.headPosition + selected.headOffset)
+            selection.setPose(Pose(base.toVector3()))
+            selectionHead.setPose(yawPose(selected.spin + contentYaw, head - base))
+            val edge = HoloCardPanel.leftEdge
+            val bend = edge - Vec3(0.075, 0.0, 0.0)
+            placeLeader(leader[0], head, bend)
+            placeLeader(leader[1], bend, edge)
+        } else {
+            for (line in leader) {
+                if (line.isEnabled(includeParents = false)) line.setEnabled(false)
+            }
+        }
+    }
+
+    private fun placeLeader(entity: Entity, start: Vec3, end: Vec3) {
+        val direction = end - start
+        val yaw = Math.toDegrees(atan2(-direction.z, direction.x))
+        val rise = Math.toDegrees(atan2(direction.y, hypot(direction.x, direction.z)))
+        val rotation = Quaternion.fromAxisAngle(Vector3.Up, yaw.toFloat()) *
+            Quaternion.fromAxisAngle(Vector3(0f, 0f, 1f), rise.toFloat())
+        entity.setPose(Pose(start.toVector3(), rotation))
+        entity.setScale(Vector3(direction.length().toFloat().coerceAtLeast(0.001f), 1f, 1f))
+        if (!entity.isEnabled(includeParents = false)) entity.setEnabled(true)
+    }
+
     private fun group(name: String, parent: Entity) = Entity.create(session, name, parent = parent)
 
-    fun dispose() = placement.dispose()
+    fun dispose() {
+        interaction?.dispose()
+        placement.dispose()
+    }
 
     private inner class Uploads {
         private var frameStart = System.nanoTime()
@@ -369,10 +593,11 @@ internal class HoloTableScene(
         val millis: Double,
     )
 
-    private data class PackedPin(val basePosition: Vec3, val headPosition: Vec3, val stem: PackedMesh?, val head: PackedMesh?)
-    private data class Pin(val root: Entity, val head: Entity, val basePosition: Vec3, val headPosition: Vec3,
-                           var landed: Boolean = false)
-    private data class Content(val view: HoloViewState, val projection: DioramaProjection, val root: Entity,
+    private data class PackedPin(val poi: Poi, val basePosition: Vec3, val headPosition: Vec3, val stem: PackedMesh?, val head: PackedMesh?)
+    private data class Pin(val poi: Poi, val root: Entity, val head: Entity, val basePosition: Vec3,
+                           val headPosition: Vec3, var landed: Boolean, var drop: Double = 0.0,
+                           var spin: Double = 0.0, var headOffset: Vec3 = Vec3.ZERO)
+    private data class Content(val view: HoloViewState, val root: Entity,
                                val rings: List<Entity>, val map: Entity, val grid: Entity?, val pins: List<Pin>)
     private data class LandingRipple(val entity: Entity, var start: Double? = null)
 

@@ -31,6 +31,9 @@ import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diagnostics.PROBE_TAG
 import io.github.yamichi77.aura3dmaps.diagnostics.runMeshProbe
+import io.github.yamichi77.aura3dmaps.diagnostics.runPlateDiagnosis
+import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
+import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloAreaSource
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloSceneSession
@@ -38,7 +41,10 @@ import io.github.yamichi77.aura3dmaps.location.FakeLocationRepository
 import io.github.yamichi77.aura3dmaps.ui.fallback.PhoneScreen
 import io.github.yamichi77.aura3dmaps.ui.hud.SpatialHud
 import io.github.yamichi77.aura3dmaps.ui.theme.AdditiveDisplayTheme
+import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -173,7 +179,9 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(session, owner) {
                 owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { runSpatialScene(session) }
             }
-            SpatialHud(session, state, showNotice, banner, dismissNotice, changeMode)
+            if (debug.mode != "platetest" || state.hiddenForSpeed || showNotice) {
+                SpatialHud(session, state, showNotice, banner, dismissNotice, changeMode)
+            }
         } else {
             PhoneScreen(state, showNotice, dismissNotice)
         }
@@ -181,18 +189,20 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun runSpatialScene(session: Session) {
         try {
-            if (debug.mode == "meshprobe" || debug.mode == "holotest") {
+            if (debug.mode in setOf("meshprobe", "holotest", "platetest")) {
                 controller.state.map { it.hiddenForSpeed }.distinctUntilChanged().collectLatest { fast ->
                     if (fast) {
                         Log.i(PROBE_TAG, "${debug.mode} aborted=FAST")
                     } else if (debug.mode == "meshprobe") {
                         runMeshProbe(session, controller.headPose, debug.useVertexColors)
+                    } else if (debug.mode == "platetest") {
+                        runPlateDiagnosis(session, window.decorView, controller.headPose)
                     } else {
-                        holoSession(session).run()
+                        runHoloSession(session)
                     }
                 }
             } else {
-                holoSession(session).run()
+                runHoloSession(session)
             }
         } catch (error: CancellationException) {
             throw error
@@ -201,12 +211,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun holoSession(session: Session) = HoloSceneSession(
-        session, debug, controller, HoloAreaSource(container.mapAreaRepository) {
-            !assets.list(DemoDataset.TOKYO_DIRECTORY).isNullOrEmpty()
-        }, container.pinCatalog,
-        cachedPosition = {
-            if (locationGranted.value) container.locationRepository.lastKnownPosition() else null
-        },
-    )
+    private suspend fun runHoloSession(session: Session) = coroutineScope {
+        // holotest exercises the same repository API without touching the user's pins.
+        val testDir = if (debug.mode == "holotest") createTempDirectory(cacheDir.toPath(), "holotest-").toFile() else null
+        try {
+            val userPins = testDir?.let(::UserPinRepository) ?: container.userPinRepository
+            val catalog = if (testDir == null) container.pinCatalog
+                else PinCatalog(userPins, MutableStateFlow(emptyList()), this)
+            HoloSceneSession(
+                session, window.decorView, debug, controller, HoloAreaSource(container.mapAreaRepository) {
+                    !assets.list(DemoDataset.TOKYO_DIRECTORY).isNullOrEmpty()
+                }, userPins, catalog, container.pinDetailsRepository,
+                cachedPosition = {
+                    if (locationGranted.value) container.locationRepository.lastKnownPosition() else null
+                },
+            ).run()
+        } finally {
+            if (testDir != null) {
+                coroutineContext.cancelChildren()
+                testDir.deleteRecursively()
+            }
+        }
+    }
 }

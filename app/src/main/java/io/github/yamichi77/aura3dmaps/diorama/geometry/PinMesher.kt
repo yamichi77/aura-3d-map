@@ -59,12 +59,18 @@ object PinMesher {
             PoiCategory.IMPORTED -> MeshPalette.violet
             else -> MeshPalette.cyan
         }
+        return buildPin(poi.id, base, ringSegments, color)
+    }
+
+    internal fun selectionMarker() = buildPin("", Vec3.ZERO, PREFERRED_RING_SEGMENTS, MeshPalette.magenta)
+
+    private fun buildPin(id: String, base: Vec3, ringSegments: Int, color: Rgba): PinGeometry {
         val head = base + Vec3(0.0, HEAD_HEIGHT, 0.0)
         val stem = mesh {
             annulus(base, 0.01, 0.0088, ringSegments, color.withAlpha(0.45))
             crossStrip(base, head, 0.0012, color.withAlpha(0.15), color.withAlpha(0.80))
         }
-        return PinGeometry(poi.id, base, head, color, stem, headMesh(color), head + Vec3(0.0, 0.015, 0.0))
+        return PinGeometry(id, base, head, color, stem, headMesh(color), head + Vec3(0.0, 0.015, 0.0))
     }
 
     private fun headMesh(color: Rgba): MeshData = mesh {
