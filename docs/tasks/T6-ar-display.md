@@ -90,3 +90,8 @@ T5 の計算結果を、AURA の空間に実空間ピンとして出し、つま
 ## 最終報告
 
 README の形式で。「ユーザーに確認してほしいこと」に `artest` の手順を書く。
+
+## ついでに直すこと（オーケストレーターのレビューから）
+
+- T4b の操作盤（`diorama/ui/ConsolePanel.kt`）で、`呼び戻す` と `現在地` の文字が丸いボタンの円からはみ出している（`build/previews/holo-console.png`）。文字は円の下に出す（UI.md §2 の「円の下に小さく文字」の作り。円の中は線のアイコン）
+- 情報カードの出典の行: ベクトルタイル由来の POI（ID が `mvt:` で始まる）は `© OpenMapTiles © OpenStreetMap contributors` にする
