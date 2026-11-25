@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
 
         if (session != null && LocalSpatialCapabilities.current.isSpatialUiEnabled) {
             val ar = remember(session) {
-                ArSession(session, controller, container, debug, !assets.list(DemoDataset.TOKYO_DIRECTORY).isNullOrEmpty())
+                ArSession(session, controller, container, debug)
             }
             LaunchedEffect(session, owner) {
                 owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { runSpatialScene(session, ar) }

@@ -58,9 +58,7 @@ class ElevationRepository(
         }
         val path = "dem/14/${key.x}_${key.y}.png"
         if (demo) {
-            optionalData { demoDataset?.open(path)?.use { decodePng(it.readBytes()) } }?.let {
-                return@withLock remember(it)
-            }
+            return@withLock remember(optionalData { demoDataset?.open(path)?.use { decodePng(it.readBytes()) } })
         }
         val file = File(filesDir, path)
         if (file.isFile) {

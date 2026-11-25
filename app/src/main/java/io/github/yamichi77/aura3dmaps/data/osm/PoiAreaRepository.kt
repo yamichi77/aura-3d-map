@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.data.osm
 
 import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.geo.TileKey
@@ -17,11 +18,17 @@ class PoiAreaRepository(private val tiles: OsmTileRepository) {
     fun poisAround(center: LatLng, demo: Boolean = false): Flow<List<Poi>> = flow {
         val pois = linkedMapOf<String, Poi>()
         emit(emptyList())
+        val localRange = 2_000.0
+        val farRange = 10_000.0
         suspend fun load(radius: Double, zoom: Int, fetch: suspend (TileKey) -> TileResult) {
             for (key in TileMath.tilesCovering(center, radius, zoom).distinct()) {
                 var changed = false
                 for (poi in fetch(key).features.pois) {
-                    if (poi.id !in pois && GeoMath.distanceMeters(center, poi.position) <= radius) {
+                    // The Tokyo Tower record is in a bundled z14 POI tile, outside the local radius.
+                    val range = if (demo && zoom == 14 &&
+                        (poi.category == PoiCategory.TOWER || (poi.heightMeters ?: 0.0) >= 150.0)
+                    ) farRange else radius
+                    if (poi.id !in pois && GeoMath.distanceMeters(center, poi.position) <= range) {
                         pois[poi.id] = poi
                         changed = true
                     }
@@ -29,10 +36,10 @@ class PoiAreaRepository(private val tiles: OsmTileRepository) {
                 if (changed) emit(pois.values.toList())
             }
         }
-        load(2_000.0, 14) { key ->
+        load(localRange, 14) { key ->
             val overpass = overpassTile(key, demo)
             if (overpass.source != TileSource.NONE) overpass else tiles.vectorTiles.tile(key, demo)
         }
-        load(10_000.0, 12) { tiles.farTile(it, demo) }
+        load(farRange, 12) { tiles.farTile(it, demo) }
     }.flowOn(Dispatchers.Default)
 }

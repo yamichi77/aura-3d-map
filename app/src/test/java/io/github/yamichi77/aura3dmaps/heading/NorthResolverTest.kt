@@ -82,5 +82,10 @@ class NorthResolverTest {
         val turned = resolver.update(200, tracked.copy(timeMillis = 200, yawDegrees = -60.0), demoTokyo = true)
         assertEquals(startup, turned)
         assertEquals(90.0, checkNotNull(turned.estimate).bearingForYaw(-60.0), 1e-9)
+
+        val aligned = manual.alignToLandmark(-60.0, tokyoStation, tokyoTower)
+        val recalibrated = resolver.update(200, tracked.copy(timeMillis = 200, yawDegrees = -60.0), demoTokyo = true)
+        assertEquals(ResolvedNorth(NorthSource.MANUAL, aligned), recalibrated)
+        assertEquals(NorthStatus.Manual, resolver.status.value)
     }
 }

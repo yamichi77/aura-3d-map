@@ -4,6 +4,7 @@ import android.util.Log
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.LockOn
 import io.github.yamichi77.aura3dmaps.ar.relativeBearing
+import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
 import androidx.xr.runtime.math.Vector3
 import java.util.Locale
@@ -59,18 +60,22 @@ internal suspend fun runArDiagnosis(ar: ArSession, pinLayerReady: () -> Boolean)
                         "elevation=${pin.elevationDegrees.fmt()} render=${(pin.position - frame.input.eye).length().fmt()} " +
                         "head=${pin.headSizeMeters.fmt()} display=$display")
                 }
-                for ((name, bearing, distance) in listOf(Triple("tokyoTower", 218.0, 3_200.0), Triple("skytree", 51.0, 5_000.0))) {
-                    val pin = frame.placements.filter { (it.poi.heightMeters ?: 0.0) >= 250.0 }
-                        .minByOrNull { abs(it.trueDistanceMeters - distance) }
-                    check(name, pin != null && abs(relativeBearing(pin.bearingDegrees, bearing)) <= 8.0 &&
+                val landmarks = listOf(
+                    Triple(DemoDataset.TOKYO_TOWER_ID, 218.0, 3_200.0),
+                    Triple(DemoDataset.TOKYO_SKYTREE_ID, 51.0, 5_000.0),
+                )
+                for ((id, bearing, distance) in landmarks) {
+                    val pin = frame.placements.firstOrNull { it.id == id }
+                    check(pin?.poi?.name ?: id, pin != null && abs(relativeBearing(pin.bearingDegrees, bearing)) <= 8.0 &&
                         abs(pin.trueDistanceMeters - distance) <= 600.0 && pin.id in labels + dots,
-                        "bearing=${pin?.bearingDegrees?.fmt()} distance=${pin?.trueDistanceMeters?.fmt()}")
+                        "id=$id height=${pin?.poi?.heightMeters} " +
+                            "bearing=${pin?.bearingDegrees?.fmt()} distance=${pin?.trueDistanceMeters?.fmt()}")
                 }
                 check("declutter", labels.size <= 16, "labels=${labels.size} dots=${dots.size} projected=${frame.placements.size}")
-                Log.i(TAG, "札を一つ正面に捉えて、括弧が出る位置で頭を止めてください")
+                Log.i(TAG, "artest BEGIN 今から最長20秒、札を正面に捉え、括弧が出る位置で頭を止めてください")
                 val initialLock = withTimeoutOrNull(20_000) { ar.presentation.first { it.lockedPinId != null } }?.lockedPinId
                 val before = ar.hud.value.compass.headBearingDegrees
-                Log.i(TAG, "頭を右に約90°向けてください。before=${before?.fmt()}")
+                Log.i(TAG, "artest BEGIN 今から最長20秒、頭を右に約90°向けてください。before=${before?.fmt()}")
                 val after = if (before != null) withTimeoutOrNull(20_000) {
                     ar.hud.first {
                         val bearingNow = it.compass.headBearingDegrees
@@ -84,7 +89,7 @@ internal suspend fun runArDiagnosis(ar: ArSession, pinLayerReady: () -> Boolean)
                     "beforeLock=$initialLock afterLock=$afterLock turn=${turn?.fmt()}")
             }
             val count = ar.catchPressCount
-            Log.i(TAG, "札やカードから外れた場所を一度つまんでください。catch distance=${ar.debug.catchDistance}")
+            Log.i(TAG, "artest BEGIN 今から最長12秒、札やカードから外れた場所を一度つまんでください。catch distance=${ar.debug.catchDistance}")
             val received = withTimeoutOrNull(12_000) {
                 while (ar.catchPressCount == count) delay(33)
                 ar.catchPressCount - count

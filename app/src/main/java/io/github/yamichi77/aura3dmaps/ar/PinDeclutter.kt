@@ -11,8 +11,13 @@ internal object PinDeclutter {
     private const val OVERLAP_BEARING_DEGREES = 5.0
     private const val OVERLAP_ELEVATION_DEGREES = 4.0
 
-    fun select(pins: List<ArPinPlacement>, selectedPinId: String? = null): DeclutteredPins {
-        val ordered = pins.sortedWith(compareByDescending<ArPinPlacement> { score(it, selectedPinId) }.thenBy { it.id })
+    fun select(
+        pins: List<ArPinPlacement>,
+        selectedPinId: String? = null,
+        priorityPinIds: Set<String> = emptySet(),
+    ): DeclutteredPins {
+        val ordered = pins.sortedWith(compareByDescending<ArPinPlacement> { score(it, selectedPinId, priorityPinIds) }
+            .thenBy { it.id })
         val visible = mutableListOf<ArPinPlacement>()
         val dots = mutableListOf<ArPinPlacement>()
         for (pin in ordered) {
@@ -25,10 +30,11 @@ internal object PinDeclutter {
         return DeclutteredPins(visible, dots)
     }
 
-    private fun score(pin: ArPinPlacement, selectedPinId: String?): Double {
+    private fun score(pin: ArPinPlacement, selectedPinId: String?, priorityPinIds: Set<String>): Double {
         val userBonus = if (pin.poi.source == PoiSource.USER || pin.poi.category == PoiCategory.USER) 1.0 else 0.0
         val selectedBonus = if (pin.id == selectedPinId) 2.0 else 0.0
-        return pin.poi.importance / (1 + pin.trueDistanceMeters / 800.0) + userBonus + selectedBonus
+        val priorityBonus = if (pin.id in priorityPinIds) 1.0 else 0.0
+        return pin.poi.importance / (1 + pin.trueDistanceMeters / 800.0) + userBonus + selectedBonus + priorityBonus
     }
 
     private fun overlaps(a: ArPinPlacement, b: ArPinPlacement): Boolean =

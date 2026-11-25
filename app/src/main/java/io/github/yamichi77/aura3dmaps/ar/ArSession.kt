@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -67,13 +68,11 @@ internal class ArSession(
     private val app: ModeController,
     private val container: AppContainer,
     val debug: DebugLaunchOptions,
-    hasDemoAssets: Boolean,
 ) {
     private val catalog = container.pinCatalog
     private val saved get() = container.userPinRepository.pins.value
     private val enabled get() = app.holoController?.realSpace?.value.orEmpty()
-    private val useDemoFallback = debug.mode == "artest" && !hasDemoAssets
-    private val pipeline = container.arPipeline(debug.demoTokyo, useDemoFallback)
+    private val pipeline = container.arPipeline(debug.demoTokyo)
     private val calibration = CalibrationFlow()
     private val selection = MutableStateFlow<Poi?>(null)
     private var lastCardAction = 0L
@@ -174,32 +173,34 @@ internal class ArSession(
         centerFlow.collectLatest { position ->
             if (position == null) {
                 catalog.replaceOsmPois(emptyList())
-            } else if (useDemoFallback) {
-                catalog.replaceOsmPois(ArDemo.previewPins)
             } else {
                 loading.value = true
                 try {
-                    var latest = emptyList<Poi>()
-                    container.poiAreaRepository.poisAround(position, debug.demoTokyo).collect { pois ->
-                        latest = pois
-                        if (pois.isNotEmpty()) catalog.replaceOsmPois(withDiagnosticTowers(pois))
+                    val area = container.poiAreaRepository.poisAround(position, debug.demoTokyo)
+                    if (debug.mode == "artest") {
+                        // Publish the complete feed so the diagnostic doesn't sample a partial tile load.
+                        val pois = area.last()
+                        catalog.replaceOsmPois(pois)
+                        Log.i("Aura3dAr", "artest demo POIs=${pois.size}")
+                    } else {
+                        var latest = emptyList<Poi>()
+                        area.collect { pois ->
+                            latest = pois
+                            if (pois.isNotEmpty()) catalog.replaceOsmPois(pois)
+                        }
+                        catalog.replaceOsmPois(latest)
                     }
-                    catalog.replaceOsmPois(withDiagnosticTowers(latest))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     Log.w("Aura3dAr", "POI area unavailable type=${error.javaClass.simpleName}")
-                    catalog.replaceOsmPois(withDiagnosticTowers(emptyList()))
+                    catalog.replaceOsmPois(emptyList())
                 } finally {
                     loading.value = false
                 }
             }
         }
     }
-
-    private fun withDiagnosticTowers(pois: List<Poi>): List<Poi> = if (debug.mode != "artest") pois else
-        pois + ArDemo.towers.filter { tower -> pois.none { GeoMath.distanceMeters(it.position, tower.position) < 150.0 &&
-            (it.heightMeters ?: 0.0) >= 150.0 } }
 
     private suspend fun project() {
         var previous: ProjectionRequest? = null

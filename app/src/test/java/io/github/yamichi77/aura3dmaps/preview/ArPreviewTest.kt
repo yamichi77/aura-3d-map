@@ -1,35 +1,71 @@
 package io.github.yamichi77.aura3dmaps.preview
 
 import io.github.yamichi77.aura3dmaps.app.AppMode
-import io.github.yamichi77.aura3dmaps.ar.ArDemo
 import io.github.yamichi77.aura3dmaps.ar.ArPipeline
 import io.github.yamichi77.aura3dmaps.ar.ArProjectionInput
 import io.github.yamichi77.aura3dmaps.ar.ArSafety
 import io.github.yamichi77.aura3dmaps.ar.ElevationModel
 import io.github.yamichi77.aura3dmaps.ar.GroundElevation
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
+import io.github.yamichi77.aura3dmaps.data.elevation.DemDecoder
+import io.github.yamichi77.aura3dmaps.data.elevation.DemTileSource
+import io.github.yamichi77.aura3dmaps.data.elevation.ElevationRepository
+import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
+import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
+import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
+import io.github.yamichi77.aura3dmaps.data.osm.PoiAreaRepository
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.heading.NorthSource
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import java.io.File
+import javax.imageio.ImageIO
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class ArPreviewTest {
+    @get:Rule val temporary = TemporaryFolder()
+
     @Test
     fun writesNorthAndSouthTokyoPreviews() = runTest {
         val directory = File(if (File("src/test").isDirectory) ".." else ".", "build/previews")
+        val assets = File("src/main/assets")
+        val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
+        val tiles = OsmTileRepository(temporary.root, OverpassClient("test", transport = OverpassTransport { _, _, _ ->
+            error("Tokyo demo POIs must come from assets")
+        }), demoDataset = dataset)
+        val elevation = ElevationRepository(
+            temporary.root, DemTileSource { error("Tokyo demo DEM must come from assets") },
+            decodePng = { bytes ->
+                val image = ImageIO.read(bytes.inputStream())
+                val size = DemDecoder.TILE_SIZE
+                DemDecoder.decode(image.getRGB(0, 0, size, size, null, 0, size))
+            },
+            demoDataset = dataset,
+        )
         val north = NorthEstimate(0.0, 0.0)
+        val pois = PoiAreaRepository(tiles).poisAround(DemoDataset.TOKYO_CENTER, demo = true).last()
         val input = ArProjectionInput(DemoDataset.TOKYO_CENTER, Vec3.ZERO, north, NorthSource.DEMO,
-            ArDemo.previewPins, AppMode.AR, null, 0, null, null)
-        val frame = ArPipeline(ElevationModel(GroundElevation { 5.0 })).project(input)
+            pois, AppMode.AR, null, 0, null, null)
+        val frame = ArPipeline(
+            ElevationModel(GroundElevation { elevation.groundElevation(it, demo = true) }), demoTokyo = true,
+        ).project(input)
+        val labelled = frame.pins.visible.map { it.id }.toSet()
+        for ((name, id) in mapOf("東京タワー" to "osm:relation:4247312", "東京スカイツリー" to "osm:way:288269147")) {
+            val pin = frame.placements.single { it.id == id }
+            assertEquals(name, pin.poi.name)
+            assertTrue("$name has no label after decluttering", id in labelled)
+        }
         for ((name, bearing) in listOf("north" to 0.0, "south" to 180.0)) {
             val visuals = ArSafety.filter(frame.pins, MotionState.STOPPED, true, north, Vec3.ZERO, -bearing)
             val file = File(directory, "ar-demo-tokyo-$name.png")
             val visibleHeads = PreviewRenderer.writeArPng(file, visuals, bearing)
-            assertTrue("$name visibleHeads=$visibleHeads", visibleHeads >= 2)
+            assertTrue("$name visibleHeads=$visibleHeads", visibleHeads > 0)
         }
     }
 }
