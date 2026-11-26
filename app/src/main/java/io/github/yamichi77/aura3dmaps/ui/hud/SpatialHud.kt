@@ -170,7 +170,7 @@ private fun ArHudPanels(session: Session, ar: ArSession, state: AppState, showNo
     val aiming = showingCalibration && hud.calibration is CalibrationState.Aiming
     Panel(session, "AR reticle", aiming, HudPlacement.modifier(HudPlacement.pose(0f, 0f), dpPerMeter, subspaceScale),
         0.0393f * dp, 0.0393f * dp) {
-        if (aiming) CalibrationReticle(ar::catchPinch)
+        if (aiming) CalibrationReticle(ar::confirmAim)
     }
 }
 

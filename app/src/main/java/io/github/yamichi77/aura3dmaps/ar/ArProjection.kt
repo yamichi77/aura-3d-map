@@ -73,7 +73,12 @@ internal object ArProjection {
         )
     }
 
-    private fun inRange(poi: Poi, distance: Double): Boolean {
+    fun distanceMeters(origin: LatLng, target: LatLng): Double {
+        val enu = GeoMath.toEnu(origin, target)
+        return hypot(enu.east, enu.north)
+    }
+
+    fun inRange(poi: Poi, distance: Double): Boolean {
         if (poi.source == PoiSource.USER || poi.source == PoiSource.IMPORT ||
             poi.category == PoiCategory.USER || poi.category == PoiCategory.IMPORTED
         ) return true

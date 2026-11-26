@@ -7,6 +7,7 @@ import io.github.yamichi77.aura3dmaps.geo.LatLng
 
 object PoiClassifier {
     private val heightPattern = Regex("""([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(m|ft)?""", RegexOption.IGNORE_CASE)
+    private val foodAmenities = setOf("cafe", "restaurant", "fast_food", "bar", "pub", "biergarten", "food_court", "ice_cream")
 
     fun parseHeight(value: String?): Double? {
         val match = value?.trim()?.let(heightPattern::matchEntire) ?: return null
@@ -21,6 +22,7 @@ object PoiClassifier {
         val name = nameOf(tags) ?: return null
         val explicitHeight = HeightResolver.tagHeight(tags)
         val measuredOrLevels = explicitHeight ?: HeightResolver.levelsHeight(tags)
+        if (excluded(id, tags, measuredOrLevels)) return null
         val tower = tags["man_made"] in OverpassQueries.towers
         if (far && !tower && (explicitHeight ?: 0.0) < 150) return null
         val category = when {
@@ -40,6 +42,34 @@ object PoiClassifier {
             parseHeight(tags["ele"]), importance(category, measuredOrLevels, tags), tags, PoiSource.OSM,
         ))
     }
+
+    internal fun isArCandidate(poi: Poi): Boolean {
+        if (poi.source != PoiSource.OSM || poi.id.startsWith("mvt:")) return true
+        val tags = poi.tags
+        if (excluded(poi.id, tags, poi.heightMeters)) return false
+        val notableBuilding = (poi.category == PoiCategory.BUILDING || poi.buildingId != null || isBuilding(tags)) &&
+            ((poi.heightMeters ?: 0.0) >= 40.0 || hasWikipedia(tags))
+        return when (poi.category) {
+            PoiCategory.TOWER, PoiCategory.STATION, PoiCategory.TEMPLE_SHRINE, PoiCategory.MUSEUM -> true
+            // Older caches and the bundled demo kept the broad category but dropped the source tags.
+            PoiCategory.LANDMARK -> notableBuilding || tags["tourism"] == "attraction" || "historic" in tags ||
+                (hasWikipedia(tags) && (poi.heightMeters ?: 0.0) >= 40.0)
+            PoiCategory.BUILDING -> notableBuilding
+            PoiCategory.OTHER -> (poi.heightMeters ?: 0.0) >= 150.0
+            else -> false
+        }
+    }
+
+    private fun excluded(id: String, tags: Map<String, String>, height: Double?): Boolean {
+        val relation = id.startsWith("osm:relation:")
+        val station = tags["railway"] == "station" || tags["public_transport"] == "station"
+        val retail = tags["amenity"] in foodAmenities || "shop" in tags
+        return (relation && (tags["type"] == "route" || tags["type"] == "boundary" || "boundary" in tags)) ||
+            "highway" in tags || ("railway" in tags && !station) || "waterway" in tags ||
+            (retail && (!hasWikipedia(tags) || (height ?: 0.0) < 40.0))
+    }
+
+    private fun hasWikipedia(tags: Map<String, String>) = !tags["wikipedia"].isNullOrBlank()
 
     internal fun importance(category: PoiCategory, heightMeters: Double?, tags: Map<String, String>) =
         when (category) {

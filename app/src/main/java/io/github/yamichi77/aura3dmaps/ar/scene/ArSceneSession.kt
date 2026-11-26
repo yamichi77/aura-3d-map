@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.View
 import androidx.compose.runtime.withFrameNanos
 import androidx.xr.runtime.Session
+import androidx.xr.runtime.math.Pose
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.ar.ArSession
@@ -27,8 +28,8 @@ internal class ArSceneSession(
     private val app: ModeController,
     private val ar: ArSession,
 ) {
-    private val pins = ArPinLayer(session, owners, ar.debug.useVertexColors, ar::choose)
-    private val catch = CatchPanel(session, owners, ar)
+    private val pins = ArPinLayer(session, owners, ar.debug.useVertexColors, ar.debug.mode == "artest") { ar.choose(it) }
+    private val catch = CatchMesh(session, ar, pins::selectablePlacements)
     private val flights = PinFlight(session, ar.debug.useVertexColors)
     private val suppressed = mutableMapOf<String, Any>()
     private val arrivals = mutableMapOf<String, Long>()
@@ -37,9 +38,9 @@ internal class ArSceneSession(
     suspend fun run() = coroutineScope {
         try {
             launch { ar.run() }
-            launch { pins.initialize() }
+            launch { catch.initialize() }
             launch { pins.animateDotMesh() }
-            if (ar.debug.mode == "artest") launch { runArDiagnosis(ar) { pins.hasAnchoredPanels } }
+            if (ar.debug.mode == "artest") launch { runArDiagnosis(ar, catch) { pins.hasAnchoredPanels } }
             var last = SystemClock.elapsedRealtime()
             while (true) {
                 withFrameNanos {
@@ -53,8 +54,13 @@ internal class ArSceneSession(
                         suppressed.clear()
                     }
                     arrivals.values.removeAll { now - it >= QuantumTransitionMillis }
-                    catch.update(show.headPose, arMode && !state.hiddenForSpeed && !hud.consentPending)
-                    val direct = !arMode || (ar.debug.catchDistance != 3f && !hud.consentPending &&
+                    val head = ar.latestTrackedHead()?.let { sample ->
+                        val position = sample.perceptionPosition
+                        val rotation = sample.perceptionRotation
+                        if (position != null && rotation != null) Pose(position, rotation) else null
+                    }
+                    catch.update(head, arMode && !state.hiddenForSpeed && !hud.consentPending)
+                    val direct = !arMode || (!hud.consentPending &&
                         hud.calibration !is CalibrationState.Aiming && hud.calibration !is CalibrationState.Rotating)
                     val pending = app.holoController?.pendingRealSpacePins
                     pending?.values?.removeAll { now - it >= 3_000 || state.hiddenForSpeed }
