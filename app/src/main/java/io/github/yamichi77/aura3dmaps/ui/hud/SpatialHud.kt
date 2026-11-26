@@ -1,5 +1,7 @@
 package io.github.yamichi77.aura3dmaps.ui.hud
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -12,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -22,35 +26,65 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.xr.compose.spatial.ExperimentalFollowingSubspaceApi
 import androidx.xr.compose.spatial.Subspace
-import androidx.xr.compose.subspace.SubspaceComposable
 import androidx.xr.compose.subspace.SceneCoreEntity
 import androidx.xr.compose.subspace.SpatialPanel
+import androidx.xr.compose.subspace.SubspaceComposable
 import androidx.xr.compose.subspace.animation.follow.FollowMode
 import androidx.xr.compose.subspace.animation.follow.FollowTarget
 import androidx.xr.compose.subspace.animation.follow.FollowThresholds
 import androidx.xr.compose.subspace.animation.follow.TrackedDimensions
-import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.height
+import androidx.xr.compose.subspace.layout.onGloballyPositioned
 import androidx.xr.compose.subspace.layout.width
+import androidx.xr.compose.subspace.semantics.contentDescription
+import androidx.xr.compose.subspace.semantics.semantics
 import androidx.xr.runtime.Session
+import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.PanelEntity
 import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.BuildConfig
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.AppState
 import io.github.yamichi77.aura3dmaps.ar.ArSession
+import io.github.yamichi77.aura3dmaps.ar.CalibrationCandidate
 import io.github.yamichi77.aura3dmaps.ar.CalibrationState
 import io.github.yamichi77.aura3dmaps.ar.placeholder
 import io.github.yamichi77.aura3dmaps.ar.ui.CalibrationPanel
 import io.github.yamichi77.aura3dmaps.ar.ui.CalibrationReticle
 import io.github.yamichi77.aura3dmaps.ar.ui.CompassBand
 import io.github.yamichi77.aura3dmaps.ar.ui.GeospatialConsentPanel
-import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanelDensity
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import io.github.yamichi77.aura3dmaps.data.model.HeightSource
+import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.diagnostics.FrameStats
+import io.github.yamichi77.aura3dmaps.diagnostics.HUD_PROBE_TAG
+import io.github.yamichi77.aura3dmaps.diagnostics.logHudPanel
+import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanelDensity
+import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.ui.theme.HoloPalette
+import kotlinx.coroutines.delay
+
+private val probePoi = Poi("hud-probe", "東京スカイツリー", LatLng(35.7101, 139.8107),
+    PoiCategory.TOWER, 634.0, HeightSource.OSM_TAG, null, 1.0, source = PoiSource.DEMO)
+private val probeCalibration = CalibrationState.Aiming(CalibrationCandidate(probePoi, 0.0, 5_400.0))
+
+private enum class HudPanel(
+    val id: String,
+    val yaw: Float,
+    val pitch: Float,
+    val widthMeters: Float,
+    val heightMeters: Float,
+) {
+    DOCK("dock", -22f, -14f, 0.44f, 0.20f),
+    COMPASS("compass", 0f, 16.5f, 1.60f, 0.131f),
+    CARD("card", 21f, -3f, 0.45f, 0.36f),
+    CALIBRATION("calibration", -22f, 2f, 0.43f, 0.34f),
+    RETICLE("reticle", 0f, 0f, 0.0393f, 0.0393f),
+    BANNER("banner", 0f, -6f, 0.26f, 0.08f),
+}
 
 // Following and scale conversion are ported from aura-walk-info/ui/hud/HudScene.kt.
 @OptIn(ExperimentalFollowingSubspaceApi::class)
@@ -92,9 +126,7 @@ internal fun SpatialHud(
         SceneCoreEntity(factory = { Entity.create(session, "Mode HUD") }, update = { root = it }) {
             val subspaceScale = scale ?: return@SceneCoreEntity
             val dpPerMeter = session.scene.virtualPixelDensity.convertMetersToPixels(1f) / LocalDensity.current.density
-            val dpPerScaledMeter = dpPerMeter / subspaceScale
-            val dock = HudPlacement.modifier(HudPlacement.pose(-22f, -14f), dpPerMeter, subspaceScale)
-            SpatialPanel(dock.width((0.44f * dpPerScaledMeter).dp).height((0.20f * dpPerScaledMeter).dp)) {
+            PlacedHudPanel(session, ar, HudPanel.DOCK, dpPerMeter, subspaceScale) {
                 ModeDock(state, showNotice, onDismissNotice, onModeChange, Modifier.fillMaxSize(),
                     ar::openCalibration, onCycleFloor)
             }
@@ -102,21 +134,11 @@ internal fun SpatialHud(
             ArHudPanels(session, ar, state, showNotice, dpPerMeter, subspaceScale)
 
             val visibleBanner = banner.takeUnless { state.hiddenForSpeed || showNotice }
-            val bannerPose = HudPlacement.modifier(HudPlacement.pose(0f, -6f), dpPerMeter, subspaceScale)
-            SceneCoreEntity(
-                factory = { Entity.create(session, "Mode banner").apply { setEnabled(false) } },
-                modifier = bannerPose,
-                update = {
-                    val enabled = visibleBanner != null
-                    if (it.isEnabled(includeParents = false) != enabled) it.setEnabled(enabled)
-                },
-            ) {
-                SpatialPanel(SubspaceModifier.width((0.26f * dpPerScaledMeter).dp).height((0.08f * dpPerScaledMeter).dp)) {
+            if (visibleBanner != null) {
+                PlacedHudPanel(session, ar, HudPanel.BANNER, dpPerMeter, subspaceScale) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (visibleBanner != null) {
-                            Text("${visibleBanner.name} MODE", color = HoloPalette.core, fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium)
-                        }
+                        Text("${visibleBanner.name} MODE", color = HoloPalette.core, fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -126,63 +148,116 @@ internal fun SpatialHud(
 
 @Composable
 @SubspaceComposable
-private fun ArHudPanels(session: Session, ar: ArSession, state: AppState, showNotice: Boolean,
-                        dpPerMeter: Float, subspaceScale: Float) {
+private fun ArHudPanels(
+    session: Session, ar: ArSession, state: AppState, showNotice: Boolean, dpPerMeter: Float, subspaceScale: Float,
+) {
     val hud by ar.hud.collectAsStateWithLifecycle()
     val show = state.mode == AppMode.AR && !state.hiddenForSpeed && !showNotice
-    val selected = hud.selected
-    val showingCard = show && (hud.consentPending || selected != null)
-    val showingCalibration = show && !hud.consentPending && hud.calibration != CalibrationState.Closed
-    val dp = dpPerMeter / subspaceScale
-    Panel(session, "AR compass", show, HudPlacement.modifier(HudPlacement.pose(0f, 16.5f), dpPerMeter, subspaceScale),
-        1.60f * dp, 0.131f * dp) {
-        if (show) TablePanelDensity(540) { CompassBand(hud.compass, hud.compassColors) }
+    var probePending by remember { mutableStateOf(ar.debug.hudPanelProbe) }
+    val probe = show && probePending
+    LaunchedEffect(probe) {
+        if (probe) {
+            withFrameNanos { }
+            Log.i(HUD_PROBE_TAG, "probe BEGIN durationMillis=10000")
+            delay(10_000)
+            probePending = false
+            Log.i(HUD_PROBE_TAG, "probe END")
+        }
     }
-    Panel(session, "AR card", showingCard, HudPlacement.modifier(HudPlacement.pose(21f, -3f), dpPerMeter, subspaceScale),
-        0.45f * dp, 0.36f * dp) {
-        if (showingCard) TablePanelDensity(390) {
-            if (hud.consentPending) GeospatialConsentPanel(ar::answerConsent)
-            else if (selected != null) {
-                InfoCard(hud.details ?: placeholder(selected), hud.details == null, InfoCardActions(
-                    realSpaceOn = hud.realSpaceOn,
-                    showInHolo = ar::showInHolo,
-                    toggleRealSpace = ar::toggleRealSpace,
-                    delete = ar::deleteSelected,
-                    close = ar::close,
-                ), AppMode.AR, state.position, Modifier.pointerInput(ar, selected.id) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.changes.any { it.pressed || it.previousPressed }) ar.touchCard()
+    if (!show) return
+
+    val selected = hud.selected
+    PlacedHudPanel(session, ar, HudPanel.COMPASS, dpPerMeter, subspaceScale) {
+        TablePanelDensity(540) { CompassBand(hud.compass, hud.compassColors) }
+    }
+    if (probe || hud.consentPending || selected != null) {
+        PlacedHudPanel(session, ar, HudPanel.CARD, dpPerMeter, subspaceScale) {
+            TablePanelDensity(390) {
+                when {
+                    probe -> InfoCard(placeholder(probePoi), false, InfoCardActions(canToggleRealSpace = false),
+                        AppMode.AR, state.position)
+                    hud.consentPending -> GeospatialConsentPanel(ar::answerConsent)
+                    selected != null -> InfoCard(hud.details ?: placeholder(selected), hud.details == null, InfoCardActions(
+                        realSpaceOn = hud.realSpaceOn,
+                        showInHolo = ar::showInHolo,
+                        toggleRealSpace = ar::toggleRealSpace,
+                        delete = ar::deleteSelected,
+                        close = ar::close,
+                    ), AppMode.AR, state.position, Modifier.pointerInput(ar, selected.id) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed || it.previousPressed }) ar.touchCard()
+                            }
                         }
-                    }
-                })
+                    })
+                }
             }
         }
     }
-    Panel(session, "AR calibration", showingCalibration, HudPlacement.modifier(HudPlacement.pose(-22f, 2f), dpPerMeter, subspaceScale),
-        0.43f * dp, 0.34f * dp) {
-        if (showingCalibration) TablePanelDensity(328) {
-            CalibrationPanel(hud.calibration, hud.candidates, hud.hasNorth,
-                ar::aim, ar::startRotation, ar::confirmRotation, ar::cancelCalibration)
+
+    val calibration = if (probe) probeCalibration else hud.calibration
+    if (probe || (!hud.consentPending && calibration != CalibrationState.Closed)) {
+        PlacedHudPanel(session, ar, HudPanel.CALIBRATION, dpPerMeter, subspaceScale) {
+            TablePanelDensity(328) {
+                if (probe) CalibrationPanel(probeCalibration, emptyList(), true, {}, {}, {}, {})
+                else CalibrationPanel(calibration, hud.candidates, hud.hasNorth,
+                    ar::aim, ar::startRotation, ar::confirmRotation, ar::cancelCalibration)
+            }
+        }
+        if (calibration is CalibrationState.Aiming) {
+            PlacedHudPanel(session, ar, HudPanel.RETICLE, dpPerMeter, subspaceScale) {
+                CalibrationReticle(if (probe) ({}) else ar::confirmAim)
+            }
         }
     }
-    val aiming = showingCalibration && hud.calibration is CalibrationState.Aiming
-    Panel(session, "AR reticle", aiming, HudPlacement.modifier(HudPlacement.pose(0f, 0f), dpPerMeter, subspaceScale),
-        0.0393f * dp, 0.0393f * dp) {
-        if (aiming) CalibrationReticle(ar::confirmAim)
+}
+
+@Composable
+private fun MeasurePanel(session: Session, ar: ArSession, spec: HudPanel) {
+    LaunchedEffect(session, spec) {
+        var measured = false
+        repeat(5) {
+            delay(500)
+            val head = ar.latestTrackedHead() ?: return@repeat
+            val pose = Pose(head.perceptionPosition ?: return@repeat, head.perceptionRotation ?: return@repeat)
+            val panel = session.scene.getEntitiesOfType(PanelEntity::class.java)
+                .firstOrNull { !it.isDisposed && it.contentDescription == spec.id } ?: return@repeat
+            logHudPanel(session, pose, panel, spec.id, spec.yaw, spec.pitch)
+            measured = true
+            if (!ar.debug.hudPanelProbe) return@LaunchedEffect
+        }
+        if (!measured) Log.w(HUD_PROBE_TAG, "panel=${spec.id} FAIL measurement unavailable")
     }
 }
 
 @Composable
 @SubspaceComposable
-private fun Panel(session: Session, name: String, enabled: Boolean, placement: SubspaceModifier,
-                  widthDp: Float, heightDp: Float, content: @Composable () -> Unit) {
-    SceneCoreEntity(
-        factory = { Entity.create(session, name).apply { setEnabled(false) } },
-        modifier = placement,
-        update = { if (it.isEnabled(includeParents = false) != enabled) it.setEnabled(enabled) },
-    ) {
-        SpatialPanel(SubspaceModifier.width(widthDp.dp).height(heightDp.dp), content = content)
+private fun PlacedHudPanel(
+    session: Session,
+    ar: ArSession,
+    spec: HudPanel,
+    dpPerMeter: Float,
+    subspaceScale: Float,
+    content: @Composable () -> Unit,
+) {
+    val dpPerScaledMeter = dpPerMeter / subspaceScale
+    val placement = HudPlacement.modifier(HudPlacement.pose(spec.yaw, spec.pitch), dpPerMeter, subspaceScale)
+        .width((spec.widthMeters * dpPerScaledMeter).dp)
+        .height((spec.heightMeters * dpPerScaledMeter).dp)
+    val modifier = if (BuildConfig.DEBUG) {
+        val started = remember { SystemClock.elapsedRealtime() }
+        var logged by remember { mutableStateOf(false) }
+        placement.semantics { contentDescription = spec.id }.onGloballyPositioned {
+            if (!logged) {
+                logged = true
+                Log.i(HUD_PROBE_TAG, "panel=${spec.id} mountMillis=${SystemClock.elapsedRealtime() - started}")
+            }
+        }
+    } else placement
+    // The panel exists only while visible, so SceneCore removes its hit target when it closes.
+    SpatialPanel(modifier) {
+        if (BuildConfig.DEBUG) MeasurePanel(session, ar, spec)
+        content()
     }
 }
