@@ -1,5 +1,7 @@
 package io.github.yamichi77.aura3dmaps.diorama.scene
 
+import androidx.xr.runtime.math.Pose
+import io.github.yamichi77.aura3dmaps.diagnostics.modeViewAngles
 import io.github.yamichi77.aura3dmaps.diorama.geometry.BaseMesher
 import io.github.yamichi77.aura3dmaps.diorama.geometry.BUILDING_RING_COUNT
 import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshData
@@ -27,6 +29,29 @@ class HoloSceneModelTest {
         assertEquals(0f, pose.rotation.z, 1e-6f)
         assertEquals(1f, pose.forward.x, 1e-6f)
         assertEquals(0f, pose.forward.y, 1e-6f)
+    }
+
+    @Test
+    fun tableReturnsInFrontAndBelowTheEyeWithEitherParent() {
+        val anchor = yawPose(42.0, Vec3(2.0, -0.2, -3.0))
+        val parents = listOf(Pose.Identity, anchor, Pose.Identity)
+        val heads = listOf(
+            Vec3(0.1, 1.7, 0.0) to -20.0,
+            Vec3(2.0, 1.9, -2.0) to 100.0,
+            Vec3(-0.8, 1.7, 2.0) to -140.0,
+        )
+        for ((parent, head) in parents.zip(heads)) {
+            val (eye, yaw) = head
+            val target = tablePose(eye, yaw)
+            val activityPose = yawPose(target.yawDegrees, target.position)
+            val localPose = tablePoseInParent(activityPose, parent)
+            val center = yawPose(yaw, eye).inverse.compose(parent.compose(localPose)).translation
+            val view = modeViewAngles(center)
+            assertTrue(view.inHoloView)
+            assertEquals(0.0, view.yaw, 1e-4)
+            assertEquals(-27.76, view.pitch, 0.01)
+            assertEquals(1.074f, view.distance, 0.001f)
+        }
     }
 
     @Test

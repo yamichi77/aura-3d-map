@@ -30,9 +30,8 @@ internal fun ModeStatusLine(state: AppState, compact: Boolean = false) {
         else -> "位置 未測位"
     }
     val north = when (val status = state.north) {
-        NorthStatus.Unset -> "方位 未設定"
+        NorthStatus.Unset -> if (state.mode == AppMode.AR) "方位: 歩くと決まります" else "方位 未設定"
         is NorthStatus.Vps -> "方位 VPS ±${status.uncertaintyDegrees.roundToInt()}°"
-        NorthStatus.Manual -> "方位 手動"
         NorthStatus.Demo -> "方位 デモ"
         is NorthStatus.Walking -> "方位 歩行 ±${status.uncertaintyDegrees.roundToInt()}°"
     }

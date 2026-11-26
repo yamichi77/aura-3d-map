@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.diorama.scene
 
 import android.view.View
 import androidx.xr.runtime.Session
+import androidx.xr.scenecore.Entity
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.DataStatus
 import io.github.yamichi77.aura3dmaps.app.ModeController
@@ -13,6 +14,7 @@ import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diagnostics.runHoloDiagnosis
+import io.github.yamichi77.aura3dmaps.diagnostics.runModeSwitchDiagnosis
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import kotlinx.coroutines.CoroutineStart
@@ -44,6 +46,7 @@ internal class HoloSceneSession(
     private val pinCatalog: PinCatalog,
     private val details: PinDetailsRepository,
     private val cachedPosition: suspend () -> LatLng?,
+    private val arConsole: () -> Entity? = { null },
     private val onTableMode: suspend (AppMode, Map<String, Vec3>, () -> Unit) -> Unit = { _, _, begin -> begin() },
     private val onPinPlaced: suspend (HoloController, String, Vec3) -> Unit = { _, _, _ -> },
 ) {
@@ -108,6 +111,9 @@ internal class HoloSceneSession(
                         onTableMode(it, heads) { if (it == AppMode.AR) scene.showHolo(false) }
                         if (it == AppMode.HOLO) scene.showHolo(true)
                     }
+                }
+                if (options.mode == "modeswitch") launch {
+                    runModeSwitchDiagnosis(session, app, scene.tableRoot, arConsole)
                 }
                 app.state.map { it.mode to it.hiddenForSpeed }.distinctUntilChanged().collectLatest { (mode, fast) ->
                     if (mode == AppMode.HOLO && !fast) renderArea(scene, holo)

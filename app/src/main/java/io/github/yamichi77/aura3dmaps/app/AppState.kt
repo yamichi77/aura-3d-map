@@ -7,7 +7,6 @@ import io.github.yamichi77.aura3dmaps.location.MotionState
 sealed interface NorthStatus {
     data object Unset : NorthStatus
     data class Vps(val uncertaintyDegrees: Double) : NorthStatus
-    data object Manual : NorthStatus
     data object Demo : NorthStatus
     data class Walking(val uncertaintyDegrees: Double) : NorthStatus
 }

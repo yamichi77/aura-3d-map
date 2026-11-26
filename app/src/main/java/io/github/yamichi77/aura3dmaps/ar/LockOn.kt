@@ -25,7 +25,6 @@ internal object LockOn {
         return best
     }
 
-    /** The target direction is a vector from the eye, e.g. for the calibration reticle. */
     fun angleToTarget(headForward: Vec3, targetDirection: Vec3): Double? {
         val forwardLength = headForward.length()
         val targetLength = targetDirection.length()

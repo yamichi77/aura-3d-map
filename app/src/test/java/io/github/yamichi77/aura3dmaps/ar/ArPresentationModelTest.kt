@@ -97,22 +97,21 @@ class ArPresentationModelTest {
     }
 
     @Test
-    fun calibrationSelectsFiveProminentDistinctDirections() {
-        val tall = testPoi("tall", pointAt(1_000.0, 358.0), height = 200.0, importance = 0.1)
-        val duplicate = testPoi("duplicate", pointAt(300.0, 10.0))
-        val near = testPoi("near", pointAt(300.0, 50.0))
-        val far = testPoi("far", pointAt(800.0, 90.0))
-        val remaining = listOf(130.0, 170.0, 210.0).map { testPoi("pin-$it", pointAt(900.0, it)) }
-        val rejected = listOf(
-            testPoi("too near", pointAt(99.0, 250.0), height = 500.0),
-            testPoi("too far", pointAt(1_501.0, 250.0), height = 500.0),
-            testPoi("neither", pointAt(400.0, 250.0), height = 59.0, importance = 0.59),
-        )
-        val result = CalibrationCandidates.select(tokyoStation, listOf(tall, duplicate, near, far) + remaining + rejected)
-        assertEquals(listOf(tall, near, far), result.take(3).map { it.poi })
-        assertEquals(5, result.size)
-        assertTrue(result.drop(3).all { it.poi in remaining })
-        assertEquals(358.0, result.first().bearingDegrees, 0.01)
-        assertEquals(1_000.0, result.first().distanceMeters, 0.01)
+    fun openCardDimsOnlyOtherPinsWithinFifteenDegreesAcrossNorth() {
+        val selected = placement("selected", 355.0)
+        val leftEdge = placement("left", 340.0)
+        val rightEdge = placement("right", 10.0, elevation = 25.0)
+        val outside = placement("outside", 10.01)
+        val dot = placement("dot", 0.0)
+        val pins = DeclutteredPins(listOf(selected, leftEdge, rightEdge, outside), listOf(dot))
+
+        val open = ArSafety.filter(pins, MotionState.STOPPED, true, north, origin, 0.0,
+            selectedPinId = selected.id, cardBearingDegrees = 355.0)
+        assertEquals(listOf(1f, 0.3f, 0.3f, 1f), open.visible.map { it.opacity })
+        assertEquals(listOf(true, false, false, true), open.visible.map { it.showLabel })
+        assertEquals(0.3f, open.dots.single().opacity)
+        val closed = ArSafety.filter(pins, MotionState.STOPPED, true, north, origin, 0.0)
+        assertTrue(closed.visible.all { it.opacity == 1f && it.showLabel })
+        assertEquals(1f, closed.dots.single().opacity)
     }
 }

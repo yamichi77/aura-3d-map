@@ -168,8 +168,9 @@ internal class ArPinLayer(
             if (id in suppressed) slot.hide()
             else if (target != null) slot.update(target, presentation.eye, parent, directInput, quantumArrivals[id], updatePose, now, deltaMillis)
             else {
-                val dimmed = motion == MotionState.WALKING &&
-                    ArSafety.inWalkingCenter(current.placement.position - presentation.eye, presentation.headYawDegrees)
+                val relative = current.placement.position - presentation.eye
+                val dimmed = (motion == MotionState.WALKING && ArSafety.inWalkingCenter(relative, presentation.headYawDegrees)) ||
+                    (id != presentation.cardPinId && ArSafety.nearCardPin(relative, presentation.cardBearingDegrees))
                 slot.fadeOut(deltaMillis, dimmed)
             }
         }
@@ -239,8 +240,10 @@ internal class ArPinLayer(
     private fun checkDotVisibility() {
         // If the walking mask changed, the old buffer may still carry bright geometry.
         val current = wantedDots.associateBy(Dot::id)
-        dotsMayRender = uploadedDots.none { it.id in hiddenDots } && (dotMotion != MotionState.WALKING ||
-            uploadedDots.all { previous -> (current[previous.id]?.opacity ?: 0f) >= previous.opacity })
+        dotsMayRender = uploadedDots.all { previous ->
+            previous.id !in hiddenDots &&
+                (current[previous.id]?.opacity ?: if (dotMotion == MotionState.WALKING) 0f else 1f) >= previous.opacity
+        }
     }
 
     private fun updateDotVisibility() {

@@ -31,7 +31,8 @@ internal data class ArSafetyResult(
 internal object ArSafety {
     private const val WALKING_CENTER_DEGREES = 12.0
     private const val WALKING_MAX_ELEVATION_DEGREES = 3.0
-    private const val WALKING_CENTER_OPACITY = 0.3f
+    private const val DIMMED_OPACITY = 0.3f
+    private const val CARD_NEIGHBOR_DEGREES = 15.0
 
     fun filter(
         pins: DeclutteredPins,
@@ -42,6 +43,7 @@ internal object ArSafety {
         headYawDegrees: Double?,
         lockedPinId: String? = null,
         selectedPinId: String? = null,
+        cardBearingDegrees: Double? = null,
     ): ArSafetyResult {
         val reason = when {
             motion == MotionState.FAST -> ArHiddenReason.FAST
@@ -52,11 +54,13 @@ internal object ArSafety {
         if (reason != null) return ArSafetyResult(hiddenReason = reason)
 
         fun visual(pin: ArPinPlacement, dot: Boolean): ArPinVisual {
-            val dimmed = motion == MotionState.WALKING && inWalkingCenter(pin.position - eye, headYawDegrees)
+            val relative = pin.position - eye
             val selected = pin.id == selectedPinId
+            val dimmed = (motion == MotionState.WALKING && inWalkingCenter(relative, headYawDegrees)) ||
+                (!selected && nearCardPin(relative, cardBearingDegrees))
             return ArPinVisual(
                 pin,
-                opacity = if (dimmed) WALKING_CENTER_OPACITY else 1f,
+                opacity = if (dimmed) DIMMED_OPACITY else 1f,
                 showLabel = !dot && !dimmed,
                 isLocked = !dot && pin.id == lockedPinId,
                 isSelected = selected,
@@ -70,6 +74,12 @@ internal object ArSafety {
             visible = pins.visible.map { visual(it, dot = false) },
             dots = pins.dots.map { visual(it, dot = true) },
         )
+    }
+
+    fun nearCardPin(relative: Vec3, cardBearingDegrees: Double?): Boolean {
+        if (cardBearingDegrees == null || hypot(relative.x, relative.z) < 1e-6) return false
+        val bearing = HeadingAxes.travelBearing(relative.x, relative.z)
+        return abs(relativeBearing(bearing, cardBearingDegrees)) <= CARD_NEIGHBOR_DEGREES
     }
 
     fun inWalkingCenter(relative: Vec3, yaw: Double?): Boolean {

@@ -38,8 +38,9 @@ internal data class DebugLaunchOptions(
             Log.i("Aura3d", "mode=$mode demo=$demo startMode=$start$probe")
             return DebugLaunchOptions(
                 mode,
-                demo == "tokyo" || mode == "artest" || worldUiProbe,
+                demo == "tokyo" || mode == "artest" || mode == "modeswitch" || worldUiProbe,
                 when {
+                    mode == "modeswitch" -> AppMode.HOLO
                     mode == "artest" || start == "ar" || worldUiProbe -> AppMode.AR
                     start == "holo" -> AppMode.HOLO
                     else -> null

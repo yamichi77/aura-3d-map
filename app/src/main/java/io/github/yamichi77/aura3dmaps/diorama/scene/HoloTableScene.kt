@@ -527,7 +527,9 @@ internal class HoloTableScene(
 
     suspend fun animate() {
         while (true) withFrameNanos {
-            renderFrame(System.nanoTime())
+            val now = System.nanoTime()
+            placement.checkAnchor(now)
+            renderFrame(now)
             disposeRetired()
         }
     }
@@ -558,6 +560,7 @@ internal class HoloTableScene(
             if (phase == HoloPhase.HIDDEN || phase == HoloPhase.DISAPPEARING) {
                 setPhase(HoloPhase.APPEARING)
                 renderFrame(phaseStart)
+                tableRoot.setAlpha(visibility.alpha)
                 tableRoot.setEnabled(true)
             }
         } else if (phase != HoloPhase.HIDDEN && phase != HoloPhase.DISAPPEARING) {
@@ -594,6 +597,7 @@ internal class HoloTableScene(
         when {
             phase == HoloPhase.DISAPPEARING && elapsed >= HoloAnimator.DISAPPEAR_SECONDS -> {
                 tableRoot.setEnabled(false)
+                placement.releaseAnchor()
                 setPhase(HoloPhase.HIDDEN)
                 return
             }

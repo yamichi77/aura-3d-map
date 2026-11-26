@@ -1,11 +1,8 @@
 package io.github.yamichi77.aura3dmaps.ar
 
-import io.github.yamichi77.aura3dmaps.heading.ManualAlignment
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,7 +13,7 @@ class ArUiPlacementTest {
     private val eye = Vec3(2.0, 1.7, -4.0)
 
     @Test
-    fun consoleSitsInHorizontalForwardAndCalibrationSitsAboveIt() {
+    fun consoleSitsInHorizontalForwardAndConsentSitsAboveIt() {
         val console = ArUiPlacement.console(eye, -90.0)
         assertEquals(eye.x + 0.75, console.position.x, 1e-9)
         assertEquals(eye.y - 0.55, console.position.y, 1e-9)
@@ -63,16 +60,27 @@ class ArUiPlacementTest {
     }
 
     @Test
-    fun cardIsEightDegreesRightAtOnePointEightMetersAndClampsElevation() {
-        for ((height, expectedElevation) in listOf(100.0 to 10.0, 1.0 to 4.0446912354, -100.0 to -10.0)) {
-            val target = eye + Vec3(10.0, height, -10.0)
-            val ui = checkNotNull(ArUiPlacement.card(eye, target))
-            val delta = ui.position - eye
-            assertEquals(1.8, delta.length(), 1e-9)
-            assertEquals(53.0, bearing(delta), 1e-9)
-            assertEquals(-53.0, ui.yawDegrees, 1e-9)
-            assertEquals(expectedElevation, elevation(delta), 1e-9)
-        }
+    fun cardIsUnderThePinAtOnePointFourMetersWithTheLeaderFromTheTopEdge() {
+        val target = eye + Vec3(10.0, 2.0, -10.0)
+        val card = checkNotNull(ArUiPlacement.card(eye, target))
+        val delta = card.pose.position - eye
+        assertEquals(1.4, delta.length(), 1e-9)
+        assertEquals(45.0, bearing(delta), 1e-9)
+        assertEquals(-45.0, card.pose.yawDegrees, 1e-9)
+        assertEquals(-15.0, elevation(delta), 1e-9)
+        assertEquals(card.pose.position + Vec3(0.0, 0.18, 0.0), card.leaderStart)
+        val tip = card.leaderEnd - eye
+        assertEquals(45.0, bearing(tip), 1e-9)
+        assertEquals(elevation(target - eye) - 2.0, elevation(tip), 1e-9)
+        assertEquals(1.6, tip.length(), 1e-9)
+    }
+
+    @Test
+    fun leaderEndsInFrontOfANearPinAndUndefinedBearingHasNoCard() {
+        val relative = Vec3(0.0, 0.3, -1.0)
+        val card = checkNotNull(ArUiPlacement.card(eye, eye + relative))
+        assertEquals(0.9 * relative.length(), (card.leaderEnd - eye).length(), 1e-9)
+        assertNull(ArUiPlacement.card(eye, eye + Vec3(0.0, 1.0, 0.0)))
         assertFalse(ArUiPlacement.cardOutOfReach(Vec3(0.0, 0.0, 2.99), Vec3.ZERO))
         assertTrue(ArUiPlacement.cardOutOfReach(Vec3(0.0, 0.0, 3.0), Vec3.ZERO))
     }
@@ -80,7 +88,7 @@ class ArUiPlacementTest {
     @Test
     fun compassMarksRemainAtThirtyMetersAndRotateWithNorth() {
         val north = NorthEstimate(27.0, 3.0)
-        val rotated = ManualAlignment().rotate(north, 10.0)
+        val rotated = north.copy(offsetDegrees = north.offsetDegrees - 10.0)
         assertEquals(listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW"), CompassMark.all.map(CompassMark::label))
         for ((index, mark) in CompassMark.all.withIndex()) {
             val pose = ArUiPlacement.compass(eye, mark, north.offsetDegrees)
@@ -90,23 +98,6 @@ class ArUiPlacementTest {
             assertEquals(0.0, relativeBearing(bearing(delta), index * 45.0 - 27.0), 1e-9)
             val moved = ArUiPlacement.compass(eye, mark, rotated.offsetDegrees)
             assertEquals(10.0, relativeBearing(bearing(moved.position - eye), bearing(delta)), 1e-9)
-        }
-    }
-
-    @Test
-    fun landmarkProjectsIntoTheHandRayRegardlessOfYawSignConvention() {
-        val landmark = testPoi("landmark", pointAt(850.0, 150.0))
-        val elevation = PinElevation(0.0, 0.0, 20.0, false, ElevationSource.DEM)
-        for (yawSign in listOf(-1, 1)) {
-            val rayBearing = Math.toRadians(38.0 * yawSign)
-            val ray = Vec3(sin(rayBearing), 0.7, -cos(rayBearing))
-            val alignment = ManualAlignment()
-            val north = checkNotNull(alignment.alignToLandmark(ray, tokyoStation, landmark.position))
-            val projected = ArProjection.place(listOf(landmark),
-                ArFix(tokyoStation, eye, north, mapOf(landmark.id to elevation))).single().position - eye
-            assertTrue(kotlin.math.abs(relativeBearing(bearing(projected), bearing(ray))) <= 0.5)
-            assertNull(alignment.alignToLandmark(Vec3(0.0, 1.0, 0.0), tokyoStation, landmark.position))
-            assertEquals(north, alignment.estimate)
         }
     }
 

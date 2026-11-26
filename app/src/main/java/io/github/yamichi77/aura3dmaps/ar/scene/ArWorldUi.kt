@@ -16,17 +16,21 @@ import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.AppState
 import io.github.yamichi77.aura3dmaps.app.ModeController
+import io.github.yamichi77.aura3dmaps.ar.ArCardPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArConsoleRelocation
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.ArUiPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArUiState
-import io.github.yamichi77.aura3dmaps.ar.CalibrationState
 import io.github.yamichi77.aura3dmaps.ar.WorldUiPose
 import io.github.yamichi77.aura3dmaps.ar.placeholder
 import io.github.yamichi77.aura3dmaps.ar.ui.ArConsolePanel
 import io.github.yamichi77.aura3dmaps.ar.ui.ArConsoleTransition
-import io.github.yamichi77.aura3dmaps.ar.ui.CalibrationPanel
 import io.github.yamichi77.aura3dmaps.ar.ui.GeospatialConsentPanel
+import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshPalette
+import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
+import io.github.yamichi77.aura3dmaps.diorama.geometry.mesh
+import io.github.yamichi77.aura3dmaps.diorama.scene.MeshLayerEntity
+import io.github.yamichi77.aura3dmaps.diorama.scene.pack
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVector3
 import io.github.yamichi77.aura3dmaps.diorama.scene.yawPose
@@ -55,12 +59,13 @@ internal class ArWorldUi(
     private val outgoing = mutableStateOf(false)
     private var console: TablePanel? = null
     private var card: TablePanel? = null
-    private var utility: TablePanel? = null
+    private var consent: TablePanel? = null
+    private val leader = MeshLayerEntity(session, root)
     private var consolePose: WorldUiPose? = null
-    private var lastCardPlacement: WorldUiPose? = null
+    private var lastCardPlacement: ArCardPlacement? = null
     private var cardCenter = Vector3.Zero
+    private var leaderPlacement: ArCardPlacement? = null
     private var move: ConsoleMove? = null
-    var probeCalibration: CalibrationState? = null
 
     suspend fun initialize() {
         console = TablePanel(session, root, "AR console", 0.44f, 0.16f, Pose.Identity, owners) {
@@ -68,13 +73,12 @@ internal class ArWorldUi(
                 ArConsoleTransition({ transitionFraction.floatValue }, { outgoing.value }) {
                     ArConsolePanel(displayedApp.value,
                         onHolo = { if (acceptsConsoleInput()) app.setMode(AppMode.HOLO) },
-                        onCalibration = { if (acceptsConsoleInput()) ar.openCalibration() },
                         onCycleFloor = { if (acceptsConsoleInput()) app.cycleFloorOffset() })
                 }
             }
         }
         withFrameNanos { }
-        card = TablePanel(session, root, "AR info card", 0.45f, 0.36f, Pose.Identity, owners) {
+        card = TablePanel(session, root, "AR info card", 0.45f, ArUiPlacement.CARD_HEIGHT_METERS.toFloat(), Pose.Identity, owners) {
             val ui = displayedUi.value
             val selected = ui.selected
             if (selected != null) TablePanelDensity(390) {
@@ -95,23 +99,23 @@ internal class ArWorldUi(
             }
         }
         withFrameNanos { }
-        val utilityPose = consolePose?.above(0.25)?.let(::tilted) ?: Pose.Identity
-        utility = TablePanel(session, root, "AR calibration or VPS consent", 0.43f, 0.34f, utilityPose, owners) {
-            val ui = displayedUi.value
-            TablePanelDensity(328) {
-                if (ui.consentPending) GeospatialConsentPanel(ar::answerConsent)
-                else CalibrationPanel(ui.calibration, ui.candidates, ui.hasNorth,
-                    ar::aim, ar::startRotation, ar::confirmRotation, ar::cancelCalibration)
-            }
+        val consentPose = consolePose?.above(0.25)?.let(::tilted) ?: Pose.Identity
+        consent = TablePanel(session, root, "VPS consent", 0.43f, 0.34f, consentPose, owners) {
+            if (displayedUi.value.consentPending) TablePanelDensity(328) { GeospatialConsentPanel(ar::answerConsent) }
         }
+        withFrameNanos { }
+        leader.replace(mesh {
+            val color = MeshPalette.magenta.withAlpha(0.60)
+            crossStrip(Vec3.ZERO, Vec3(1.0, 0.0, 0.0), 0.008, color, color)
+        }.pack(false))
+        leader.entity.setShown(false)
     }
 
     fun update(state: AppState, ui: ArUiState, head: Pose?, headTime: Long?, now: Long, notice: Boolean) {
         val arMode = state.mode == AppMode.AR
         val visible = arMode && !state.hiddenForSpeed && !notice
-        val calibration = probeCalibration ?: ui.calibration
         displayedApp.value = state
-        displayedUi.value = if (calibration == ui.calibration) ui else ui.copy(calibration = calibration)
+        displayedUi.value = ui
         if (!arMode) consolePose = null
         val consoleEntity = console?.entity
         if (arMode && !state.hiddenForSpeed && consolePose == null && consoleEntity != null) {
@@ -123,25 +127,40 @@ internal class ArWorldUi(
         } else cancelMove()
 
         consoleEntity.setShown(visible && consolePose != null)
-        utility?.entity.setShown(visible && consolePose != null && move == null &&
-            (ui.consentPending || calibration != CalibrationState.Closed))
+        consent?.entity.setShown(visible && consolePose != null && move == null && ui.consentPending)
 
         val cardEntity = card?.entity
-        val placement = ui.cardPose
+        val placement = ui.card
         if (visible && !ui.consentPending && ui.selected != null && placement != null && cardEntity != null) {
             if (placement !== lastCardPlacement) {
-                val pose = session.toActivityPose(placement)
+                val pose = session.toActivityPose(placement.pose)
                 cardEntity.setPose(pose)
                 cardCenter = pose.translation
                 lastCardPlacement = placement
             }
+            if (leaderPlacement !== placement) placeLeader(placement)
             val tooFar = head != null && ArUiPlacement.cardOutOfReach(head.translation.toVec3(), cardCenter.toVec3())
             if (tooFar) ar.close()
             cardEntity.setShown(!tooFar)
+            leader.entity.setShown(!tooFar && leaderPlacement === placement)
         } else {
             cardEntity.setShown(false)
+            leader.entity.setShown(false)
             lastCardPlacement = null
         }
+    }
+
+    private fun placeLeader(placement: ArCardPlacement) {
+        val entity = leader.entity ?: return
+        val direction = placement.leaderEnd - placement.leaderStart
+        val yaw = Math.toDegrees(atan2(-direction.z, direction.x))
+        val rise = Math.toDegrees(atan2(direction.y, hypot(direction.x, direction.z)))
+        val rotation = Quaternion.fromAxisAngle(Vector3.Up, yaw.toFloat()) *
+            Quaternion.fromAxisAngle(Vector3(0f, 0f, 1f), rise.toFloat())
+        val pose = Pose(placement.leaderStart.toVector3(), rotation)
+        entity.setPose(session.scene.perceptionSpace.transformPoseTo(pose, root))
+        entity.setScale(Vector3(direction.length().toFloat(), 1f, 1f))
+        leaderPlacement = placement
     }
 
     private fun updateConsole(center: WorldUiPose, head: Pose?, headTime: Long?, now: Long) {
@@ -183,7 +202,7 @@ internal class ArWorldUi(
     private fun placeConsole(placement: WorldUiPose) {
         consolePose = placement
         console?.entity?.setPose(tilted(placement))
-        utility?.entity?.setPose(tilted(placement.above(0.25)))
+        consent?.entity?.setPose(tilted(placement.above(0.25)))
     }
 
     private fun tilted(placement: WorldUiPose): Pose {
@@ -200,14 +219,17 @@ internal class ArWorldUi(
 
     private fun acceptsConsoleInput() = move == null && ar.currentMode == AppMode.AR && !ar.fast
 
+    val consoleEntity: Entity? get() = console?.entity
+
     val visibleEntities: Map<String, Entity>
-        get() = listOf("console" to console, "card" to card, "calibration" to utility)
-            .mapNotNull { (name, panel) -> panel?.entity?.takeIf { it.isEnabled() }?.let { name to it } }.toMap()
+        get() = listOf("console" to consoleEntity, "card" to card?.entity, "leader" to leader.entity)
+            .mapNotNull { (name, entity) -> entity?.takeIf { it.isEnabled() }?.let { name to it } }.toMap()
 
     fun dispose() {
         console?.dispose()
         card?.dispose()
-        utility?.dispose()
+        consent?.dispose()
+        leader.dispose()
     }
 
     private data class ConsoleMove(val started: Long, val destination: WorldUiPose)

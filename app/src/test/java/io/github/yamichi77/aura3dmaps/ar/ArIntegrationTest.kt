@@ -22,7 +22,7 @@ import org.junit.Test
 class ArIntegrationTest {
     private val north = NorthEstimate(359.5, 3.0)
     private val tower = testPoi("tower", pointAt(500.0, 0.0), PoiCategory.TOWER, ground = 20.0)
-    private val input = ArProjectionInput(tokyoStation, origin, north, NorthSource.MANUAL, listOf(tower),
+    private val input = ArProjectionInput(tokyoStation, origin, north, NorthSource.WALKING, listOf(tower),
         AppMode.AR, null, 0, 12.0, null)
 
     @Test
@@ -117,25 +117,4 @@ class ArIntegrationTest {
         assertEquals(listOf(0, 5, 10, 20, 50, 0), generateSequence(0, ::nextFloorOffset).take(6).toList())
     }
 
-    @Test
-    fun calibrationChoosesAimsRotatesConfirmsAndTimesOut() {
-        val flow = CalibrationFlow()
-        val target = CalibrationCandidate(tower, 0.0, 500.0)
-        flow.aim(target)
-        assertEquals(CalibrationState.Closed, flow.state)
-        flow.open()
-        flow.aim(target)
-        assertEquals(CalibrationState.Aiming(target), flow.state)
-        flow.complete(10)
-        flow.tick(2_009)
-        assertEquals(CalibrationState.Complete(10), flow.state)
-        flow.tick(2_010)
-        assertEquals(CalibrationState.Closed, flow.state)
-        flow.open()
-        flow.rotate(north)
-        flow.drag(0.5)
-        assertEquals(329.5, (flow.state as CalibrationState.Rotating).preview.offsetDegrees, 1e-9)
-        flow.cancel()
-        assertEquals(CalibrationState.Closed, flow.state)
-    }
 }

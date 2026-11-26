@@ -8,9 +8,9 @@ import androidx.xr.scenecore.InputEvent
 import androidx.xr.scenecore.InteractableComponent
 import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.BuildConfig
+import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.ar.ArPinPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArSession
-import io.github.yamichi77.aura3dmaps.ar.CalibrationState
 import io.github.yamichi77.aura3dmaps.ar.pickFromHandRay
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Rgba
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
@@ -27,8 +27,7 @@ internal class CatchMesh(
 ) {
     private val scene = session.scene
     private val layer = MeshLayerEntity(session, scene.activitySpace)
-    private val pointers = mutableMapOf<Pair<InputEvent.Source, InputEvent.Pointer>, Press>()
-    private var rotating = false
+    private val pointers = mutableMapOf<Pair<InputEvent.Source, InputEvent.Pointer>, PinGesture>()
     var pinchCount = 0
         private set
     var lastSelected: String? = null
@@ -57,10 +56,8 @@ internal class CatchMesh(
 
     fun update(head: Pose?, enabled: Boolean) {
         val target = layer.entity ?: return
-        val rotate = ar.ui.value.calibration is CalibrationState.Rotating
         val active = head != null && enabled
-        if (!active || rotate != rotating) pointers.clear()
-        rotating = rotate
+        if (!active) pointers.clear()
         if (head != null && active) {
             val pose = Pose(head.translation + head.transformVector(Vector3(0f, 0f, -DISTANCE_METERS)), head.rotation)
             target.setPose(scene.perceptionSpace.transformPoseTo(pose, scene.activitySpace))
@@ -70,29 +67,14 @@ internal class CatchMesh(
 
     private fun onEvent(event: InputEvent) {
         val target = layer.entity ?: return
-        if (!target.isEnabled() || ar.latestTrackedHead() == null) return
+        if (!target.isEnabled() || ar.currentMode != AppMode.AR || ar.latestTrackedHead() == null) return
         val key = event.source to event.pointerType
         val hit = event.hitInfoList.firstOrNull()?.takeIf { it.inputEntity == target }?.hitPosition
-        val localX = if (rotating && hit != null) {
-            scene.activitySpace.transformPoseTo(Pose(hit), target).translation.x
-        } else null
         var pinched = false
         when (event.action) {
-            InputEvent.Action.DOWN -> pointers[key] = Press().apply {
-                gesture.down(event.timestamp, hit?.toVec3())
-                dragX = localX
-            }
-            InputEvent.Action.MOVE -> pointers[key]?.let { press ->
-                if (rotating) {
-                    val previous = press.dragX
-                    if (previous != null && localX != null) ar.dragRotation((localX - previous) / WIDTH_METERS)
-                    press.dragX = localX
-                } else press.gesture.move(hit?.toVec3())
-            }
-            InputEvent.Action.UP -> {
-                val press = pointers.remove(key)
-                pinched = !rotating && press?.gesture?.up(event.timestamp, hit?.toVec3()) == true
-            }
+            InputEvent.Action.DOWN -> pointers[key] = PinGesture().apply { down(event.timestamp, hit?.toVec3()) }
+            InputEvent.Action.MOVE -> pointers[key]?.move(hit?.toVec3())
+            InputEvent.Action.UP -> pinched = pointers.remove(key)?.up(event.timestamp, hit?.toVec3()) == true
             InputEvent.Action.CANCEL -> pointers.remove(key)
             else -> Unit
         }
@@ -104,7 +86,7 @@ internal class CatchMesh(
             val pick = pickFromHandRay(selectablePins(), origin, direction, ar.presentation.value.lockedPinId)
             if (pinched) {
                 val id = pick.pinId
-                lastSelected = if (ar.catchPinch(id, direction)) id else null
+                lastSelected = id?.takeIf(ar::choose)
                 pinchCount++
             }
             if (BuildConfig.DEBUG) {
@@ -115,8 +97,6 @@ internal class CatchMesh(
     }
 
     fun dispose() = layer.dispose()
-
-    private class Press(val gesture: PinGesture = PinGesture(), var dragX: Float? = null)
 
     companion object {
         const val DISTANCE_METERS = 3f

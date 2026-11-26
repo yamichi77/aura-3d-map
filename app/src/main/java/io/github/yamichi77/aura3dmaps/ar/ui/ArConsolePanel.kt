@@ -25,14 +25,12 @@ import io.github.yamichi77.aura3dmaps.ui.hud.quantumRingParticles
 internal fun ArConsolePanel(
     state: AppState,
     onHolo: () -> Unit,
-    onCalibration: () -> Unit,
     onCycleFloor: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
             QuantumButton(AppMode.HOLO, selected = true, onClick = onHolo)
-            QuantumLabeledButton("方位合わせ", HudIcon.COMPASS, onClick = onCalibration)
             QuantumLabeledButton("床 +${state.floorOffsetMeters}m", HudIcon.FLOOR, onClick = onCycleFloor)
         }
         ModeStatusLine(state)

@@ -10,6 +10,8 @@ internal data class WorldUiPose(val position: Vec3, val yawDegrees: Double) {
     fun above(meters: Double) = copy(position = position + Vec3(0.0, meters, 0.0))
 }
 
+internal data class ArCardPlacement(val pose: WorldUiPose, val leaderStart: Vec3, val leaderEnd: Vec3)
+
 internal data class CompassMark(val label: String, val bearing: Double) {
     companion object {
         val all = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -21,11 +23,19 @@ internal object ArUiPlacement {
     fun console(eye: Vec3, yawDegrees: Double) =
         WorldUiPose(eye + directionInPerception(0.0, yawDegrees) * 0.75 + Vec3(0.0, -0.55, 0.0), yawDegrees)
 
-    fun card(eye: Vec3, pin: Vec3): WorldUiPose? {
+    const val CARD_HEIGHT_METERS = 0.36
+
+    fun card(eye: Vec3, pin: Vec3): ArCardPlacement? {
         val delta = pin - eye
         if (hypot(delta.x, delta.z) < 1e-6) return null
-        val bearing = HeadingAxes.travelBearing(delta.x, delta.z) + 8.0
-        return spherical(eye, bearing, elevation(delta).coerceIn(-10.0, 10.0), 1.8)
+        val bearing = HeadingAxes.travelBearing(delta.x, delta.z)
+        val pose = spherical(eye, bearing, -15.0, 1.4)
+        val start = pose.above(CARD_HEIGHT_METERS / 2).position
+        val pinElevation = elevation(delta)
+        // End near the diamond in the view at selection time, keeping the mesh within reach.
+        val tipElevation = pinElevation + ((elevation(start - eye) - pinElevation) / 2).coerceIn(-2.0, 2.0)
+        val end = spherical(eye, bearing, tipElevation, minOf(1.6, delta.length() * 0.9)).position
+        return ArCardPlacement(pose, start, end)
     }
 
     fun compass(eye: Vec3, mark: CompassMark, northOffset: Double) =

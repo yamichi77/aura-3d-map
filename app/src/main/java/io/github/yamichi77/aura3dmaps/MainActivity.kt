@@ -62,7 +62,9 @@ class MainActivity : ComponentActivity() {
     private val container get() = (application as Aura3dMapsApplication).container
     private lateinit var debug: DebugLaunchOptions
     private val controller by viewModels<ModeController> {
-        viewModelFactory { initializer { ModeController(container.settings, debug.startMode) } }
+        viewModelFactory {
+            initializer { ModeController(container.settings, debug.startMode, persistMode = debug.mode != "modeswitch") }
+        }
     }
     private val supportsXr by lazy { packageManager.hasSystemFeature(XR_FEATURE) }
     private val locationGranted = MutableStateFlow(false)
@@ -222,6 +224,7 @@ class MainActivity : ComponentActivity() {
                 cachedPosition = {
                     if (locationGranted.value) container.locationRepository.lastKnownPosition() else null
                 },
+                arConsole = { arScene?.consoleEntity },
                 onTableMode = { mode, heads, begin ->
                     if (arScene != null) arScene.modeChanged(mode, heads, begin) else begin()
                 },

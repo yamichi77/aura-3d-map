@@ -24,13 +24,8 @@ import io.github.yamichi77.aura3dmaps.app.NorthStatus
 import io.github.yamichi77.aura3dmaps.ar.ArPinColor
 import io.github.yamichi77.aura3dmaps.ar.ArPinStyle
 import io.github.yamichi77.aura3dmaps.ar.ArPinVisual
-import io.github.yamichi77.aura3dmaps.ar.CalibrationCandidate
-import io.github.yamichi77.aura3dmaps.ar.CalibrationFlow
-import io.github.yamichi77.aura3dmaps.ar.CalibrationState
 import io.github.yamichi77.aura3dmaps.ar.placement
 import io.github.yamichi77.aura3dmaps.ar.scene.PinBillboardPanel
-import io.github.yamichi77.aura3dmaps.ar.testPoi
-import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.location.LocationSample
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer
@@ -72,36 +67,6 @@ class ArPanelsTest {
     }
 
     @Test
-    fun calibrationPanelFollowsTheFlowAndShowsNoDirectionWithoutNorth() {
-        val candidate = CalibrationCandidate(testPoi("東京駅"), 0.0, 250.0)
-        val flow = CalibrationFlow().apply { open() }
-        val state = mutableStateOf(flow.state)
-        fun update(action: () -> Unit) { action(); state.value = flow.state }
-        compose.setContent {
-            AdditiveDisplayTheme {
-                Box(Modifier.size(328.dp, 220.dp)) {
-                    CalibrationPanel(state.value, listOf(candidate), false,
-                        { update { flow.aim(it) } },
-                        { update { flow.rotate(NorthEstimate(0.0, 3.0)) } },
-                        { update { flow.complete(0) } },
-                        { update(flow::cancel) })
-                }
-            }
-        }
-        compose.onNodeWithText("方向の目安なし").assertIsDisplayed()
-        compose.onNodeWithText("250 m").assertIsDisplayed()
-        compose.onNodeWithTag("東京駅").performClick()
-        compose.onNodeWithText("東京駅 を手で指して、つまんでください").assertIsDisplayed()
-        compose.onNodeWithTag("やめる").performClick()
-        compose.runOnIdle { update(flow::open) }
-        compose.onNodeWithTag("回して合わせる").performClick()
-        compose.onNodeWithText("左右につまんで動かすとピンが回ります").assertIsDisplayed()
-        compose.onNodeWithTag("決定").performClick()
-        compose.onNodeWithText("方位を合わせました").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(CalibrationState.Complete(0), state.value) }
-    }
-
-    @Test
     fun consentDisclosesCameraTransferAndDeliversBothChoices() {
         val answers = mutableListOf<Boolean>()
         compose.setContent {
@@ -114,20 +79,18 @@ class ArPanelsTest {
     }
 
     @Test
-    fun consoleShowsLiveStatusAndHandlesCalibrationFloorCycleAndHolo() {
+    fun consoleShowsAutomaticNorthStatusAndHandlesFloorCycleAndHolo() {
         val settings = AppSettings(ApplicationProvider.getApplicationContext())
         val controller = ModeController(settings, startMode = AppMode.AR)
         controller.updateLocation(LocationSample(0, 35.6812, 139.7671, 8f), MotionState.STOPPED)
         controller.updateDataStatus(DataStatus.OK)
         controller.updateElevationStatus("DEM")
-        var calibration = 0
         val state = mutableStateOf(controller.state.value)
         compose.setContent {
             AdditiveDisplayTheme {
                 Box(Modifier.size(390.dp, 142.dp).background(Color.Black).testTag("ar_console")) {
                     ArConsolePanel(state.value,
                         onHolo = { controller.setMode(AppMode.HOLO) },
-                        onCalibration = { calibration++ },
                         onCycleFloor = {
                             controller.cycleFloorOffset()
                             state.value = controller.state.value
@@ -135,10 +98,10 @@ class ArPanelsTest {
                 }
             }
         }
-        for (label in listOf("位置 ±8m", "方位 未設定", "高度 DEM", "DATA OK")) {
+        for (label in listOf("位置 ±8m", "方位: 歩くと決まります", "高度 DEM", "DATA OK")) {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
-        compose.onNodeWithTag("方位合わせ").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("方位合わせ").assertDoesNotExist()
         compose.runOnIdle {
             controller.updateNorth(NorthStatus.Walking(9.0))
             state.value = controller.state.value
@@ -152,7 +115,6 @@ class ArPanelsTest {
         compose.runOnIdle { PreviewRenderer.savePanel(compose.activity.window.decorView, bounds, "ar-console") }
         compose.onNodeWithTag("holo").assertIsDisplayed().performClick()
         compose.runOnIdle {
-            assertEquals(1, calibration)
             assertEquals(AppMode.HOLO, settings.lastMode)
             assertEquals(0, settings.floorOffsetMeters)
         }

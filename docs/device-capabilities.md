@@ -46,3 +46,10 @@
 - ワイヤレスデバッグで `Android XR Puck` に APK をインストールし、前面がシステム UI であることを確認してから `--ez worldUiProbe true` で一度起動した。`pm install -r` は `Success`、`am start -W` は `Status: ok`。Full Space で `SPATIAL PASS` から `probe END` まで進み、採取範囲にアプリの例外はなかった。
 - 東京駅デモで、AR の操作台、スカイツリーの情報カード、方位合わせのパネル、8つの方位の印を計測した。開始時と10秒後に取得した頭の位置・回転の差は約 1.6cm・3.8°。11点すべてで `ActivitySpace` の位置の差が 0mm（許容 10mm）だった。ログは `build/device-check/t14-20261127-000441/log.txt`。
 - グラス越しの見え方、手で実物を指してつまむ入力、歩いて離れたときの操作台の置き直しとトラベルモードでの動作は、[受け入れ §5〜§6](acceptance.md#5-実空間ピンの東京駅デモ約5分) で確認する。
+
+
+## T15 モード切り替えの起動確認（2026-11-27）
+
+- S6 の再現ログでは、HOLO 復帰時に XR ランタイムのアンカー検索が失敗し、その 3ms 後にアプリがテーブルの親を `AnchorSpace` にしたと記録されている（`build/device-check/s6/logcat.txt` の 00:09:37.106〜.109）。約6秒後の `Aura3dAr: anchor FAIL` は AR の札のアンカーを監視する別のログ。T15 では、テーブルのアンカーの状態と実際に解決できた原点を確認し、使えない場合はテーブルの配置を `ActivitySpace` に保つ。
+- ワイヤレスデバッグ経由の `pm install -r` は `Success`。起動前の `topResumedActivity` は出力されず、`ResumedActivity` がシステム UI だった。 `--es mode modeswitch` での起動は `Status: ok`。 `SPATIAL PASS` とプロセスの生存を確認し、起動から約60秒のログにアプリの例外はなかった。ログは `build/device-check/t15-20261127-002224/log.txt`。
+- `Asleep` / `xr_doff` で `Aura3dMode` の計測は始まらなかった。5段階の計測とグラス越しの表示は、装着して [受け入れ §5](acceptance.md#5-実空間ピンの東京駅デモ約5分) を実行する。

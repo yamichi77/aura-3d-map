@@ -23,7 +23,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /** Changes are applied on the main thread. */
-class ModeController(private val settings: AppSettings, startMode: AppMode? = null) : ViewModel() {
+class ModeController(
+    private val settings: AppSettings,
+    startMode: AppMode? = null,
+    private val persistMode: Boolean = true,
+) : ViewModel() {
     private val mutableState = MutableStateFlow(
         AppState(mode = startMode ?: settings.lastMode, floorOffsetMeters = settings.floorOffsetMeters),
     )
@@ -40,7 +44,7 @@ class ModeController(private val settings: AppSettings, startMode: AppMode? = nu
 
     fun setMode(mode: AppMode) {
         if (state.value.mode == mode) return
-        settings.lastMode = mode
+        if (persistMode) settings.lastMode = mode
         mutableState.update { it.copy(mode = mode) }
     }
 

@@ -10,7 +10,6 @@ import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.ArPinPlacement
-import io.github.yamichi77.aura3dmaps.ar.CalibrationState
 import io.github.yamichi77.aura3dmaps.ar.ArHiddenReason
 import io.github.yamichi77.aura3dmaps.diagnostics.runArDiagnosis
 import io.github.yamichi77.aura3dmaps.diagnostics.runWorldUiProbe
@@ -36,6 +35,7 @@ internal class ArSceneSession(
     private val flights = PinFlight(session, ar.debug.useVertexColors)
     private val worldUi = ArWorldUi(session, owners, app, ar)
     private val compass = CompassMarkLayer(session)
+    val consoleEntity get() = worldUi.consoleEntity
     private val suppressed = mutableMapOf<String, Any>()
     private val arrivals = mutableMapOf<String, Long>()
     private var previousMode = app.state.value.mode
@@ -78,8 +78,7 @@ internal class ArSceneSession(
                         arMode && it.input.mode == AppMode.AR && head != null && ui.hasNorth && !notice && !state.hiddenForSpeed
                     })
                     catch.update(head, arMode && !state.hiddenForSpeed && !notice && !ui.consentPending)
-                    val direct = !arMode || (!notice && !ui.consentPending &&
-                        ui.calibration !is CalibrationState.Aiming && ui.calibration !is CalibrationState.Rotating)
+                    val direct = !arMode || (!notice && !ui.consentPending)
                     val pending = app.holoController?.pendingRealSpacePins
                     pending?.values?.removeAll { now - it >= 3_000 || state.hiddenForSpeed }
                     val hidden = if (arMode || pending.isNullOrEmpty()) suppressed.keys else suppressed.keys + pending.keys

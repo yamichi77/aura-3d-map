@@ -25,7 +25,6 @@ import io.github.yamichi77.aura3dmaps.data.pins.PinImport
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaSummaryClient
 import io.github.yamichi77.aura3dmaps.heading.HeadPoseSource
-import io.github.yamichi77.aura3dmaps.heading.ManualAlignment
 import io.github.yamichi77.aura3dmaps.heading.NorthResolver
 import io.github.yamichi77.aura3dmaps.heading.VpsTracking
 import io.github.yamichi77.aura3dmaps.location.FusedLocationRepository
@@ -43,8 +42,7 @@ internal class AppContainer(context: Context) {
     val settings = AppSettings(context)
     val headPoseSource = HeadPoseSource()
     val headingEstimator = HeadingEstimator()
-    val manualAlignment = ManualAlignment()
-    val northResolver = NorthResolver(manualAlignment)
+    val northResolver = NorthResolver()
     val vpsTracking by lazy { VpsTracking(context, settings) }
     val locationRepository by lazy {
         FusedLocationRepository(LocationServices.getFusedLocationProviderClient(context))

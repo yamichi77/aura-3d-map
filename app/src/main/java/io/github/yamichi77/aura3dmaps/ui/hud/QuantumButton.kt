@@ -69,7 +69,7 @@ internal fun QuantumButton(label: String, clockwise: Boolean? = null, onClick: (
     }
 }
 
-internal enum class HudIcon { COMPASS, FLOOR, RECALL, LOCATION, CONFIRM, CANCEL }
+internal enum class HudIcon { FLOOR, RECALL, LOCATION, CONFIRM, CANCEL }
 
 @Composable
 internal fun QuantumLabeledButton(
@@ -93,11 +93,6 @@ private fun DrawScope.drawLabeledIcon(icon: HudIcon, radius: Float, stroke: Floa
         drawLine(color, point(x, y), point(toX, toY), strokeWidth = stroke, alpha = alpha)
     }
     when (icon) {
-        HudIcon.COMPASS -> {
-            drawCircle(color, radius, alpha = alpha, style = Stroke(stroke))
-            line(0.35f, -0.65f, -0.35f, 0.65f)
-            line(0.35f, -0.65f, -0.35f, -0.15f)
-        }
         HudIcon.FLOOR -> {
             line(-1f, 0.7f, 1f, 0.7f)
             line(0f, 0.35f, 0f, -0.8f)

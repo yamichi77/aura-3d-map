@@ -10,10 +10,12 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
 import io.github.yamichi77.aura3dmaps.heading.HeadTracking
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
@@ -38,50 +40,98 @@ internal suspend fun StateFlow<HeadPose?>.awaitTrackedHead(): HeadPose? = withTi
     first { it?.tracking == HeadTracking.TRACKING && it.perceptionPosition != null && it.yawDegrees != null }
 }
 
+internal fun tablePoseInParent(activityPose: Pose, parentInActivity: Pose): Pose =
+    parentInActivity.inverse.compose(activityPose)
+
 internal class TablePlacement(
     private val session: Session,
     private val tableRoot: Entity,
     private val headPoses: StateFlow<HeadPose?>,
 ) {
-    private var anchor: Anchor? = null
-    private var anchorSpace: AnchorSpace? = null
+    private val scene = session.scene
+    private var activeAnchor: Pair<Anchor, AnchorSpace>? = null
+    private var activityPose = Pose.Identity
+    private var nextAnchorCheck = 0L
 
     suspend fun recenter() {
         val head = headPoses.awaitTrackedHead()
-        val scene = session.scene
         val eye = head?.perceptionPosition
         val target = if (eye == null) tablePose() else tablePose(eye.toVec3(), checkNotNull(head.yawDegrees))
         val pose = yawPose(target.yawDegrees, target.position)
-        // Anchor at the eye, as in aura-walk-info/spatial/SpatialMarks.kt.
-        val candidate = eye?.let(::createAnchor)
-        val previousAnchor = anchor
-        val previousSpace = anchorSpace
-        try {
-            val useAnchor = candidate != null && withTimeoutOrNull(250) {
-                while (candidate.second.state == AnchorSpace.State.UNANCHORED) delay(16)
-                candidate.second.state == AnchorSpace.State.ANCHORED &&
-                    candidate.first.state.value.trackingState == TrackingState.TRACKING
-            } == true
-            val parent = if (useAnchor) checkNotNull(candidate).second else scene.activitySpace
-            tableRoot.parent = parent
-            tableRoot.setPose(if (eye == null) pose else scene.perceptionSpace.transformPoseTo(pose, parent))
-            anchor = if (useAnchor) candidate?.first else null
-            anchorSpace = if (useAnchor) candidate?.second else null
-            previousSpace?.dispose()
-            previousAnchor?.detach()
-            Log.d("Aura3d", "holo placement=${if (useAnchor) "AnchorSpace" else "ActivitySpace"} tracking=${eye != null}")
-        } finally {
-            if (candidate != null && anchorSpace != candidate.second) {
-                candidate.second.dispose()
-                candidate.first.detach()
+        activityPose = if (eye == null) pose else scene.perceptionSpace.transformPoseTo(pose, scene.activitySpace)
+        useActivitySpace()
+
+        // Use the table's origin so a missing anchor cannot masquerade as the eye at startup.
+        val candidate = if (eye != null) createAnchor(pose.translation) else null
+        if (candidate != null) {
+            try {
+                val origin = withTimeoutOrNull(250) {
+                    var usable = anchorOrigin(candidate)
+                    while (usable == null && candidate.second.state != AnchorSpace.State.ERROR) {
+                        delay(16)
+                        usable = anchorOrigin(candidate)
+                    }
+                    usable
+                }
+                if (origin != null) {
+                    tableRoot.parent = candidate.second
+                    tableRoot.setPose(tablePoseInParent(activityPose, origin))
+                    activeAnchor = candidate
+                    nextAnchorCheck = 0
+                }
+            } finally {
+                if (activeAnchor !== candidate) {
+                    tableRoot.parent = scene.activitySpace
+                    tableRoot.setPose(activityPose)
+                    disposeAnchor(candidate)
+                    Log.d("Aura3d", "holo anchor fallback=originUnavailable")
+                }
             }
+        }
+        Log.d("Aura3d", "holo placement=${if (activeAnchor != null) "AnchorSpace" else "ActivitySpace"} tracking=${eye != null}")
+    }
+
+    private fun anchorOrigin(candidate: Pair<Anchor, AnchorSpace>): Pose? {
+        val (anchor, space) = candidate
+        val tracked = anchor.state.value
+        if (space.state != AnchorSpace.State.ANCHORED || tracked.trackingState != TrackingState.TRACKING) return null
+        val expected = scene.perceptionSpace.transformPoseTo(tracked.pose, scene.activitySpace)
+        val origin = space.getPose(Space.ACTIVITY)
+        val difference = origin.inverse.compose(expected)
+        // ANCHORED can arrive before SceneCore can resolve the native origin (S6 log at 00:09:37).
+        return origin.takeIf { difference.translation.length <= 0.05f && abs(difference.rotation.w) >= 0.999f }
+    }
+
+    fun checkAnchor(nowNanos: Long) {
+        val candidate = activeAnchor ?: return
+        if (nowNanos < nextAnchorCheck) return
+        nextAnchorCheck = nowNanos + 250_000_000L
+        if (anchorOrigin(candidate) == null) {
+            useActivitySpace()
+            Log.d("Aura3d", "holo placement=ActivitySpace fallback=anchorLost")
         }
     }
 
-    private fun createAnchor(eye: Vector3): Pair<Anchor, AnchorSpace>? {
+    fun releaseAnchor() {
+        if (activeAnchor != null) useActivitySpace()
+    }
+
+    private fun useActivitySpace() {
+        tableRoot.parent = scene.activitySpace
+        tableRoot.setPose(activityPose)
+        activeAnchor?.let(::disposeAnchor)
+        activeAnchor = null
+    }
+
+    private fun disposeAnchor(candidate: Pair<Anchor, AnchorSpace>) {
+        candidate.second.dispose()
+        candidate.first.detach()
+    }
+
+    private fun createAnchor(position: Vector3): Pair<Anchor, AnchorSpace>? {
         var created: Anchor? = null
         return try {
-            val result = Anchor.create(session, Pose(eye)) as? AnchorCreateSuccess ?: return null
+            val result = Anchor.create(session, Pose(position)) as? AnchorCreateSuccess ?: return null
             created = result.anchor
             result.anchor to AnchorSpace.create(session, result.anchor)
         } catch (error: RuntimeException) {
@@ -93,7 +143,6 @@ internal class TablePlacement(
 
     fun dispose() {
         tableRoot.dispose()
-        anchorSpace?.dispose()
-        anchor?.detach()
+        activeAnchor?.let(::disposeAnchor)
     }
 }

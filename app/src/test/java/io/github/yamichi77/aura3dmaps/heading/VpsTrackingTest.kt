@@ -37,7 +37,7 @@ class VpsTrackingTest {
         val pose = HeadPose(0, HeadTracking.TRACKING, yawDegrees = -90.0)
         val walking = NorthEstimate(18.0, 12.0)
         val vps = vpsNorth(Vector3(1f, 0f, 0f), Vector3(0f, 0f, -1f), 3.0)
-        val resolver = NorthResolver(ManualAlignment())
+        val resolver = NorthResolver()
         val preferred = resolver.update(0, pose, vps, walking)
         assertEquals(NorthEstimate(270.0, 3.0), preferred.estimate)
         assertEquals(0.0, checkNotNull(preferred.estimate).bearingForYaw(-90.0), 1e-9)

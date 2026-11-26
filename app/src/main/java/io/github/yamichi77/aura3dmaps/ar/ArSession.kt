@@ -14,18 +14,15 @@ import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
-import io.github.yamichi77.aura3dmaps.data.osm.PoiClassifier
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
-import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
+import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
 import io.github.yamichi77.aura3dmaps.heading.HeadTracking
-import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.heading.NorthSource
 import io.github.yamichi77.aura3dmaps.heading.VpsFix
-import io.github.yamichi77.aura3dmaps.heading.normalizeDegrees
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,14 +49,14 @@ internal data class ArPresentation(
     val headPose: Pose? = null,
     val lockedPinId: String? = null,
     val headYawDegrees: Double? = null,
+    val cardBearingDegrees: Double? = null,
+    val cardPinId: String? = null,
 )
 
 internal data class ArUiState(
-    val calibration: CalibrationState = CalibrationState.Closed,
-    val candidates: List<CalibrationCandidate> = emptyList(),
     val hasNorth: Boolean = false,
     val selected: Poi? = null,
-    val cardPose: WorldUiPose? = null,
+    val card: ArCardPlacement? = null,
     val details: PinDetails? = null,
     val realSpaceOn: Boolean = false,
     val consentPending: Boolean = false,
@@ -76,9 +73,8 @@ internal class ArSession(
     private val saved get() = container.userPinRepository.pins.value
     private val enabled get() = app.holoController?.realSpace?.value.orEmpty()
     private val pipeline = container.arPipeline(debug.demoTokyo)
-    private val calibration = CalibrationFlow()
     private val selection = MutableStateFlow<Poi?>(null)
-    private var cardPose: WorldUiPose? = null
+    private var card: ArCardPlacement? = null
     private var lastCardAction = 0L
     private var details: PinDetails? = null
     private val mutableUi = MutableStateFlow(ArUiState())
@@ -150,9 +146,7 @@ internal class ArSession(
             mutablePresentation.value = ArPresentation()
             mutableUi.value = ArUiState()
             close()
-            calibration.cancel()
             container.headingEstimator.reset()
-            container.manualAlignment.invalidate()
             app.updateNorth(NorthStatus.Unset)
         }
     }
@@ -220,10 +214,7 @@ internal class ArSession(
                 inputs.catalog.filter { it.source != PoiSource.USER && it.source != PoiSource.IMPORT }
             } else inputs.catalog
             val pins = realSpacePins(inputs.mode, catalog, inputs.saved, inputs.enabled)
-            val candidates = inputs.calibrationOrigin?.let { origin ->
-                CalibrationCandidates.select(origin, pins.filter(PoiClassifier::isArCandidate))
-            }.orEmpty()
-            val feed = PinFeed(inputs, pins, pins.associateBy(Poi::id), candidates)
+            val feed = PinFeed(inputs, pins, pins.associateBy(Poi::id))
             if (debug.mode == "artest") logStage("receive", System.nanoTime() - started, " candidates=${pins.size}")
             feed
         }.flowOn(Dispatchers.Default).collect { feed ->
@@ -262,13 +253,8 @@ internal class ArSession(
     private fun refresh() {
         val now = now()
         val state = app.state.value
-        if (state.mode != AppMode.AR || state.hiddenForSpeed) calibration.cancel()
         if (state.mode != AppMode.AR || shouldCloseArCard(state.motion, now - lastCardAction)) close()
-        calibration.tick(now)
         val head = latestTrackedHead()
-        if (head == null && (calibration.state is CalibrationState.Aiming || calibration.state is CalibrationState.Rotating)) {
-            calibration.cancel()
-        }
         val vps = if (state.mode == AppMode.AR && !debug.demoTokyo && !state.hiddenForSpeed) container.vpsTracking.fix(now) else null
         val north = container.northResolver.update(now, head, vps?.north, container.headingEstimator.estimate(now), debug.demoTokyo)
         app.updateNorth(when (val status = container.northResolver.status.value) {
@@ -276,14 +262,12 @@ internal class ArSession(
             is NorthStatus.Walking -> status.copy(uncertaintyDegrees = status.uncertaintyDegrees.roundToInt().toDouble())
             else -> status
         })
-        val rotating = calibration.state as? CalibrationState.Rotating
-        val estimate = (rotating?.preview ?: north.estimate).takeIf { head != null }
+        val estimate = north.estimate.takeIf { head != null }
         val position = state.position
         val eye = head?.perceptionPosition?.toVec3()
         val rotation = head?.perceptionRotation
         val all = catalog.all().value
-        val calibrationOrigin = position.takeIf { calibration.state == CalibrationState.Choosing }
-        val inputs = PinInputs(state.mode, all, saved, enabled, calibrationOrigin)
+        val inputs = PinInputs(state.mode, all, saved, enabled)
         if (!inputs.matches(pinInputs.value)) pinInputs.value = inputs
         val feed = pinFeed?.takeIf { it.inputs.mode == state.mode }
         val selected = selection.value?.let { pin -> feed?.byId?.get(pin.id) ?: pin }
@@ -291,7 +275,7 @@ internal class ArSession(
         if (!state.hiddenForSpeed && position != null && eye != null && estimate != null) {
             request = feed?.let {
                 ProjectionRequest(epoch, ArProjectionInput(
-                    position, eye, estimate, if (rotating != null) NorthSource.MANUAL else north.source,
+                    position, eye, estimate, north.source,
                     it.pins, state.mode, selectedId, state.floorOffsetMeters, state.location?.mslAltitudeMeters, null,
                 ), vps?.takeIf { north.source == NorthSource.VPS })
             }
@@ -306,22 +290,23 @@ internal class ArSession(
         }
         val placements = DeclutteredPins(current(frame?.pins?.visible.orEmpty()), current(frame?.pins?.dots.orEmpty()))
         val forward = rotation?.let { Pose(rotation = it).transformVector(Vector3(0f, 0f, -1f)).toVec3() }
-        val locked = if (forward != null && eye != null && !state.hiddenForSpeed && state.mode == AppMode.AR &&
-            calibration.state !is CalibrationState.Aiming && rotating == null) {
+        val locked = if (forward != null && eye != null && !state.hiddenForSpeed && state.mode == AppMode.AR) {
             LockOn.select(placements.visible, eye, forward, presentation.value.lockedPinId)?.id
         } else null
+        val cardBearing = card?.let { opened ->
+            val target = frame?.placements?.firstOrNull { it.id == selected?.id }?.position
+            if (target == null || eye == null) -opened.pose.yawDegrees
+            else HeadingAxes.travelBearing(target.x - eye.x, target.z - eye.z)
+        }
         val visuals = ArSafety.filter(placements, state.motion, eye != null && rotation != null,
-            estimate, eye ?: Vec3.ZERO, head?.yawDegrees, locked, selectedId)
+            estimate, eye ?: Vec3.ZERO, head?.yawDegrees, locked, selectedId, cardBearing)
         mutablePresentation.value = ArPresentation(visuals, eye ?: Vec3.ZERO,
-            if (rotation != null) head.perceptionPosition?.let { Pose(it, rotation) } else null, locked, head?.yawDegrees)
+            if (rotation != null) head.perceptionPosition?.let { Pose(it, rotation) } else null,
+            locked, head?.yawDegrees, cardBearing, selected?.id)
 
         val elevation = frame?.elevations?.values?.firstOrNull()?.source
         app.updateElevationStatus(if (elevation == null || elevation == ElevationSource.NONE) null else elevation.name)
-        val candidateList = feed?.takeIf { it.inputs.calibrationOrigin == calibrationOrigin }?.candidates.orEmpty()
-        val candidates = if (estimate == null) candidateList.sortedWith(
-            compareBy<CalibrationCandidate> { it.distanceMeters }.thenByDescending { it.poi.heightMeters ?: 0.0 },
-        ) else candidateList
-        mutableUi.value = ArUiState(calibration.state, candidates, estimate != null, selected, cardPose,
+        mutableUi.value = ArUiState(estimate != null, selected, card,
             selected?.let { pin -> details?.takeIf { it.poi.id == pin.id }?.copy(poi = pin) },
             when (selected?.source) {
                 PoiSource.USER -> saved.any { "user:${it.id}" == selected.id && it.showInRealSpace }
@@ -339,55 +324,6 @@ internal class ArSession(
         mutableLatestAr.value = null
     }
 
-    fun openCalibration() { if (canUseAr()) { close(); calibration.open(); refresh() } }
-    fun aim(target: CalibrationCandidate) { if (canUseAr()) { calibration.aim(target); refresh() } }
-    fun cancelCalibration() { calibration.cancel(); refresh() }
-
-    fun startRotation() {
-        if (!canUseAr()) return
-        val yaw = app.headPose.value?.yawDegrees ?: return
-        val base = container.northResolver.resolved.estimate
-            ?: NorthEstimate(normalizeDegrees(-HeadingAxes.YAW_TO_CLOCKWISE * yaw), 3.0)
-        calibration.rotate(base)
-        refresh()
-    }
-
-    fun dragRotation(fraction: Double) {
-        if (!canUseAr() || !fraction.isFinite()) return
-        calibration.drag(fraction)
-        refresh()
-    }
-
-    fun confirmRotation() {
-        val rotating = calibration.state as? CalibrationState.Rotating ?: return
-        if (!canUseAr() || presentation.value.headPose == null) return
-        container.manualAlignment.rotate(rotating.start, rotating.delta)
-        calibration.complete(now())
-        refresh()
-    }
-
-    fun catchPinch(pinId: String?, direction: Vec3): Boolean {
-        if (!canUseAr()) return false
-        return when (calibration.state) {
-            is CalibrationState.Aiming -> {
-                confirmAim(direction)
-                false
-            }
-            CalibrationState.Closed, is CalibrationState.Complete -> pinId != null && choose(pinId)
-            else -> false
-        }
-    }
-
-    private fun confirmAim(direction: Vec3) {
-        val aiming = calibration.state as? CalibrationState.Aiming ?: return
-        if (!canUseAr()) return
-        if (latestTrackedHead() == null) return
-        val position = app.state.value.position ?: return
-        container.manualAlignment.alignToLandmark(direction, position, aiming.target.poi.position) ?: return
-        calibration.complete(now())
-        refresh()
-    }
-
     fun choose(id: String): Boolean {
         if (fast) return false
         val pin = presentation.value.visuals.visible.firstOrNull { it.placement.id == id }?.placement ?: return false
@@ -395,7 +331,7 @@ internal class ArSession(
             app.holoController?.pick(pin.poi)
             return true
         }
-        if (!canUseAr() || calibration.state is CalibrationState.Aiming || calibration.state is CalibrationState.Rotating) return false
+        if (!canUseAr()) return false
         if (selection.value?.id == id) close() else return selectArPin(pin)
         refresh()
         return true
@@ -404,7 +340,7 @@ internal class ArSession(
     fun selectArPin(pin: ArPinPlacement): Boolean {
         val eye = latestTrackedHead()?.perceptionPosition?.toVec3() ?: return false
         if (!canUseAr()) return false
-        cardPose = ArUiPlacement.card(eye, pin.position) ?: return false
+        card = ArUiPlacement.card(eye, pin.position) ?: return false
         selection.value = pin.poi
         app.selectPin(pin.id)
         touchCard()
@@ -417,7 +353,7 @@ internal class ArSession(
     fun close() {
         if (selection.value == null) return
         selection.value = null
-        cardPose = null
+        card = null
         details = null
         if (app.state.value.mode == AppMode.AR) app.selectPin(null)
     }
@@ -472,17 +408,15 @@ internal class ArSession(
         val catalog: List<Poi>,
         val saved: List<UserPin>,
         val enabled: Map<String, Poi>,
-        val calibrationOrigin: LatLng?,
     ) {
         fun matches(other: PinInputs?) = other != null && mode == other.mode && catalog === other.catalog &&
-            saved === other.saved && enabled === other.enabled && calibrationOrigin == other.calibrationOrigin
+            saved === other.saved && enabled === other.enabled
     }
 
     private data class PinFeed(
         val inputs: PinInputs,
         val pins: List<Poi>,
         val byId: Map<String, Poi>,
-        val candidates: List<CalibrationCandidate>,
     )
 
     private data class ProjectionRequest(val epoch: Int, val input: ArProjectionInput, val vps: VpsFix?)
