@@ -24,6 +24,7 @@ import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
 import io.github.yamichi77.aura3dmaps.data.pins.PinImport
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaSummaryClient
+import io.github.yamichi77.aura3dmaps.data.wikidata.CommonsPhotoClient
 import io.github.yamichi77.aura3dmaps.heading.HeadPoseSource
 import io.github.yamichi77.aura3dmaps.heading.NorthResolver
 import io.github.yamichi77.aura3dmaps.heading.VpsTracking
@@ -95,10 +96,13 @@ internal class AppContainer(context: Context) {
     }.flowOn(Dispatchers.IO).stateIn(dataScope, SharingStarted.Eagerly, emptyList())
     val pinCatalog by lazy { PinCatalog(userPinRepository, importedPins, dataScope) }
     val pinDetailsRepository by lazy {
+        val commons = CommonsPhotoClient(context.filesDir, BuildConfig.VERSION_NAME, isOnline = ::isOnline)
         PinDetailsRepository(
             AndroidReverseGeocoder(context),
             WikipediaSummaryClient(context.filesDir, BuildConfig.VERSION_NAME),
             elevationRepository::groundElevation,
+            wikidata = { id -> osmTileRepository.wikidata.details(listOf(id))[id] },
+            commonsPhoto = commons::photo,
         )
     }
 }

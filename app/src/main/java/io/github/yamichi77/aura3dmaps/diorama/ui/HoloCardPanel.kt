@@ -46,7 +46,7 @@ internal class HoloCardPanel(session: Session, parent: Entity, owners: View) {
     private val shown = mutableStateOf(false)
     var drawnPinId: String? = null
         private set
-    private val panel: TablePanel = TablePanel(session, parent, "Target info", 0.34f, 0.28f, yawPose(YAW, CENTER), owners) {
+    private val panel: TablePanel = TablePanel(session, parent, "Target info", 0.34f, 0.36f, yawPose(YAW, CENTER), owners) {
         val visible = shown.value
         val motion = remember { Animatable(0f) }
         val active = content.value

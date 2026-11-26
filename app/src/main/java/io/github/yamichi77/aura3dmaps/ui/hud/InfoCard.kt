@@ -1,28 +1,40 @@
 package io.github.yamichi77.aura3dmaps.ui.hud
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yamichi77.aura3dmaps.app.AppMode
-import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.PinDetails
+import io.github.yamichi77.aura3dmaps.data.model.PinFactSource
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
-import io.github.yamichi77.aura3dmaps.diorama.ui.holoCoordinates
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.ui.theme.HoloPalette
@@ -65,43 +77,11 @@ internal fun InfoCard(
             Text("TARGET INFO", color = HoloPalette.cyan, fontSize = 12.sp, lineHeight = 14.sp)
             val poi = details?.poi
             val user = poi?.source == PoiSource.USER
-            Column(Modifier.weight(1f).fillMaxWidth().testTag("info_rows").verticalScroll(rememberScrollState())) {
-                if (poi != null) {
-                    Text(poi.name, color = HoloPalette.core, fontSize = 22.sp, lineHeight = 26.sp)
-                    InfoLine(poi.category.label())
-                    InfoLine(currentPosition?.let { directionAndDistance(it, poi.position) } ?: "方位・距離 不明")
-                    val height = poi.heightMeters?.roundToInt()
-                    val levels = poi.tags["building:levels"]?.toDoubleOrNull()?.takeIf(Double::isFinite)?.roundToInt()
-                    val heightText = if (height == null) "高さ 不明" else when (poi.heightSource) {
-                        HeightSource.WIKIDATA -> "高さ $height m（Wikidata）"
-                        HeightSource.OSM_TAG -> "高さ $height m（OSM）"
-                        HeightSource.VECTOR_TILE -> "高さ $height m（OpenMapTiles）"
-                        HeightSource.LEVELS -> "約 $height m" + (levels?.let { "（$it 階）" } ?: "")
-                        HeightSource.DEFAULT -> "約 $height m（既定値）"
-                        null -> "高さ $height m"
-                    }
-                    InfoLine(heightText)
-                    InfoLine((details.groundElevationMeters ?: poi.groundElevationMeters)?.let { "標高 ${it.roundToInt()} m" }
-                        ?: "標高 不明")
-                    if (!loading) {
-                        InfoLine(details.address ?: "住所 不明")
-                        details.description?.let { InfoLine(it) }
-                        details.openingHours?.let { InfoLine("営業時間 $it") }
-                        details.website?.let { InfoLine(it) }
-                    }
-                }
-                if (loading) InfoLine("取得中…")
-                if (poi != null) {
-                    InfoLine(poi.position.holoCoordinates())
-                    listOfNotNull(
-                        when {
-                            poi.id.startsWith("mvt:") -> "© OpenMapTiles © OpenStreetMap contributors"
-                            poi.source == PoiSource.OSM || poi.source == PoiSource.DEMO -> "© OpenStreetMap contributors"
-                            else -> null
-                        },
-                        details.descriptionSource,
-                        "標高: 国土地理院".takeIf { details.groundElevationMeters != null },
-                    ).distinct().forEach { InfoLine(it) }
+            key(poi?.id) {
+                Column(Modifier.weight(1f).fillMaxWidth().testTag("info_rows").verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (details != null) CardContent(details, loading, currentPosition)
+                    if (loading) InfoLine("取得中…")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -112,7 +92,7 @@ internal fun InfoCard(
                         if (actions.canToggleRealSpace) {
                             CardAction("実空間ピン ${if (actions.realSpaceOn) "OFF" else "ON"}", actions.toggleRealSpace)
                         } else {
-                            Text("実空間ピン 上限3", color = HoloPalette.amber, fontSize = 12.sp,
+                            Text("実空間ピン 上限3", color = HoloPalette.amber, fontSize = 14.sp,
                                 modifier = Modifier.padding(vertical = 5.dp))
                         }
                     }
@@ -125,16 +105,75 @@ internal fun InfoCard(
 }
 
 @Composable
-private fun CardAction(label: String, action: () -> Unit) {
-    Text(label, modifier = Modifier.hudClick(label, action).padding(vertical = 5.dp),
-        fontSize = 12.sp, lineHeight = 14.sp, color = HoloPalette.cyan)
+private fun CardContent(details: PinDetails, loading: Boolean, currentPosition: LatLng?) {
+    val poi = details.poi
+    val types = details.wikidata?.types.orEmpty()
+    val cuisine = details.osmCuisine.takeIf { types.isEmpty() }
+    val category = if (types.isNotEmpty()) types.joinToString("・")
+        else listOfNotNull(poi.category.label(), cuisine).joinToString("・")
+    val photo = details.photo
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (photo != null) {
+            Image(
+                photo.luminanceMask.asImageBitmap(), contentDescription = "施設写真",
+                modifier = Modifier.size(96.dp, 84.dp),
+                colorFilter = ColorFilter.tint(HoloPalette.cyan),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(poi.name, color = HoloPalette.core, fontSize = 22.sp, lineHeight = 26.sp)
+            InfoLine(category)
+            InfoLine(currentPosition?.let { directionAndDistance(it, poi.position) } ?: "方位・距離 不明")
+        }
+    }
+    if (photo != null) {
+        InfoLine("写真: ${photo.artist} / ${photo.license} (Wikimedia Commons)・シアン加工", photo.filePageUrl)
+    }
+    val facts = details.facts(loading)
+    if (facts.isNotEmpty()) {
+        Column { facts.forEach { InfoLine(it.text) } }
+    }
+    if (!loading) details.description?.let { InfoLine(it) }
+
+    val sources = facts.mapNotNull { it.source }.toSet()
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (types.isNotEmpty() || photo != null || PinFactSource.WIKIDATA in sources ||
+            (!loading && details.descriptionSource == "Wikidata")) {
+            InfoLine("Wikidata")
+        }
+        if (!loading && details.descriptionSource == "Wikipedia（CC BY-SA）") {
+            val label = "Wikipedia（CC BY-SA）" + if (details.descriptionShortened) "（抜粋）" else ""
+            InfoLine(label, details.wikipediaArticleUrl)
+        }
+        if (poi.id.startsWith("mvt:") || PinFactSource.OPEN_MAP_TILES in sources) {
+            InfoLine("© OpenMapTiles © OpenStreetMap contributors")
+        } else if ((!poi.id.startsWith("wiki:") && (poi.source == PoiSource.OSM || poi.source == PoiSource.DEMO)) ||
+            cuisine != null || PinFactSource.OSM in sources) {
+            InfoLine("© OpenStreetMap contributors")
+        }
+        if (PinFactSource.GSI in sources) InfoLine("標高: 国土地理院")
+    }
 }
 
 @Composable
-private fun InfoLine(text: String) {
-    Text(text, color = HoloPalette.core, fontSize = 14.sp, lineHeight = 16.sp)
+private fun CardAction(label: String, action: () -> Unit) {
+    Text(label, modifier = Modifier.hudClick(label, action).padding(vertical = 5.dp),
+        fontSize = 14.sp, lineHeight = 16.sp, color = HoloPalette.cyan)
 }
 
+@Composable
+private fun InfoLine(text: String, url: String? = null) {
+    val content = buildAnnotatedString {
+        if (url == null) append(text)
+        else withLink(LinkAnnotation.Url(url, TextLinkStyles(
+            style = SpanStyle(color = HoloPalette.cyan, textDecoration = TextDecoration.Underline),
+        ))) { append(text) }
+    }
+    Text(content, color = HoloPalette.core, fontSize = 14.sp, lineHeight = 16.sp)
+}
+
+@Suppress("REDUNDANT_ELSE_IN_WHEN") // T17 adds the remaining categories in a separate worktree.
 private fun PoiCategory.label() = when (this) {
     PoiCategory.LANDMARK -> "ランドマーク"
     PoiCategory.TOWER -> "塔"
@@ -146,6 +185,14 @@ private fun PoiCategory.label() = when (this) {
     PoiCategory.USER -> "自分のピン"
     PoiCategory.IMPORTED -> "取り込み"
     PoiCategory.OTHER -> "その他"
+    else -> when (name) {
+        "FOOD" -> "飲食"
+        "SHOP" -> "買い物"
+        "LODGING" -> "宿泊"
+        "PUBLIC" -> "公共施設"
+        "WIKI" -> "名所"
+        else -> "その他"
+    }
 }
 
 private fun directionAndDistance(from: LatLng, to: LatLng): String {

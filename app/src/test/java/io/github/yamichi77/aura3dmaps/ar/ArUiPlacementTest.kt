@@ -70,7 +70,7 @@ class ArUiPlacementTest {
         assertEquals(45.0, bearing(delta), 1e-9)
         assertEquals(-45.0, card.pose.yawDegrees, 1e-9)
         assertEquals(-15.0, elevation(delta), 1e-9)
-        assertEquals(card.pose.position + Vec3(0.0, 0.18, 0.0), card.leaderStart)
+        assertEquals(card.pose.position + Vec3(0.0, 0.22, 0.0), card.leaderStart)
         val tip = card.leaderEnd - eye
         assertEquals(45.0, bearing(tip), 1e-9)
         assertEquals(elevation(target - eye) - 2.0, elevation(tip), 1e-9)
@@ -89,7 +89,7 @@ class ArUiPlacementTest {
 
     @Test
     fun shortLeaderExtendsEightDegreesTowardPinsAboveAndBelowTheTopEdge() {
-        for ((pinElevation, expectedOffset) in listOf(-3.0 to 8.0, -12.0 to -8.0, -0.5 to null)) {
+        for ((pinElevation, expectedOffset) in listOf(-3.0 to 8.0, -12.0 to -8.0, 1.5 to null)) {
             val target = eye + Vec3(0.0, 10.0 * tan(Math.toRadians(pinElevation)), -10.0)
             val card = checkNotNull(ArUiPlacement.card(eye, target))
             val start = card.leaderStart - eye

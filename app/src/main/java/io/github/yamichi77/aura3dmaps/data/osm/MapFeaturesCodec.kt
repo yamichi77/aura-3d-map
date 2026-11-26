@@ -23,6 +23,7 @@ object MapFeaturesCodec {
     private val poiKeys = setOf(
         "wikipedia", "wikidata", "description", "opening_hours", "website", "ele", "height", "building:levels",
         "tourism", "historic", "shop", "amenity", "building",
+        "operator", "architect", "start_date", "heritage", "heritage:operator", "phone", "cuisine",
     )
 
     internal fun retainedPoiTags(tags: Map<String, String>): Map<String, String> =

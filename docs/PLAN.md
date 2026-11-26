@@ -208,11 +208,10 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 
 ### 5.2 情報カードの中身
 
-- 名前、種類、現在地からの方位と距離（例 `北東 1.2 km`）
-- 高さ（`高さ 333 m`、`約 38 m（12 階）`、`不明`）と標高
-- 住所（Geocoder。取れなければ OSM の `addr:*`）
-- 説明: Wikipedia（日本語）の要約の冒頭 120 文字、なければ OSM の `description`。営業時間・Web サイトがあれば1行ずつ
-- 緯度経度、出典（`© OpenStreetMap contributors`、`Wikipedia（CC BY-SA）`、`標高: 国土地理院`）
+- 見出しに名前、種類、現在地からの方位と距離（例 `北東 1.2 km`）。Wikimedia Commons の写真があれば左に置き、下に作者とライセンスを表示する
+- 要点は高さ、成立／開業年、地上階数、設計者、運営者（なければ所有者）、指定、利用者数、来場者数、接続路線、営業時間、電話、公式サイト、住所、標高の順で、取得できたものを最大 6 項目表示する。成立年は Wikidata の P571 または OSM の `start_date` を使う。Wikidata に対応する値がなければ OSM のタグを使う。住所は Geocoder、取れなければ OSM の `addr:*` を使う
+- 説明は日本語 Wikipedia の要約、Wikidata の日本語説明、OSM の `description` の順で使い、先頭 120 文字まで表示する
+- 出典は表示に使ったものを添える。Wikipedia は `Wikipedia（CC BY-SA）` から記事を開け、短縮時は抜粋と表示する。Wikidata の構造化データは CC0。Commons の写真はファイルごとのライセンスに従い、画像をシアンに加工したことを明記して元のファイルページへリンクする
 - ボタン: `実空間ピン ON/OFF`（自分のピンと取り込んだピン、HOLO で選んだピン）、`ホロで見る`（AR のとき）、`ここを中心に`（HOLO のとき）、`削除`（自分のピン）、`閉じる`
 
 ### 5.3 自分のピン（「ジオラマにピンを立てると現実にも立つ」）
@@ -264,10 +263,12 @@ app/src/main/java/io/github/yamichi77/aura3dmaps/
 | 実空間ピンの候補 | Overpass API（名前のある目立つもの、`out center tags`）。z14 のタイルごと。取れないときはベクトルタイルの `poi` 層と建物の高さで代わりにする | `files/osm/poi/14/x_y.json.gz`、30 日 | `© OpenStreetMap contributors` |
 | 遠くから見えるもの | Overpass API（名前のある塔と、高さのタグがある建物・構造物。高さ 150m 以上だけ残す）。z12 のタイルごと（10km の範囲） | `files/osm/far/12/x_y.json.gz`、30 日 | 同上 |
 | 標高 | 国土地理院 `https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png`（z14） | `files/dem/14/x_y.png`、無期限 | `標高: 国土地理院` |
-| 説明 | Wikipedia REST `https://ja.wikipedia.org/api/rest_v1/page/summary/{title}`（OSM の `wikipedia=ja:…` があるときだけ、カードを開いたとき） | メモリと `files/wiki/`、7 日 | `Wikipedia（CC BY-SA）` |
+| Wikidata の高さ・カード詳細 | OSM の `wikidata` タグから `wbgetentities` を 50 ID ずつ呼ぶ。高さは P2048。カードを開いたときは日本語の説明と記事名、種類・創設・開業・階数・設計者・運営者・所有者・指定・利用者数・来場者数・接続路線・公式サイト・画像を読み、参照先のラベルを日本語優先でまとめて取得する。429 では `Retry-After` に従う | `files/wikidata/`、30 日 | `Wikidata`（CC0） |
+| 説明 | カードを開いたときに、OSM の日本語記事タグまたは Wikidata の日本語 sitelink から Wikipedia REST `https://ja.wikipedia.org/api/rest_v1/page/summary/{title}` を呼ぶ | メモリと `files/wiki/`、7 日 | `Wikipedia（CC BY-SA）` と記事へのリンク |
+| カードの写真 | Wikidata の P18 から Wikimedia Commons の幅 320px の縮小画像を要求し、`imageinfo` で作者とライセンスを取得する | `files/commons/`、30 日 | 作者、ファイルごとのライセンス、ファイルページへのリンク、シアン加工の表示 |
 | 住所 | Android の Geocoder | メモリ | — |
 
-- **2026-11-26 の変更**: Overpass は混雑時に応答が遅く（東京駅の z16 の形状で 45 秒、502 もあった）、ジオラマの形状を毎回 Overpass で取るのは実用にならない。形状は CDN で配られる OpenFreeMap のベクトルタイル（中身は同じ OSM。東京駅の z14 で 0.3 秒・約 420KB）に変え、Overpass はピンの情報（Wikipedia・高さのタグ）だけに使う
+- **2026-11-26 の変更**: Overpass は混雑時に応答が遅く（東京駅の z16 の形状で 45 秒、502 もあった）、ジオラマの形状を毎回 Overpass で取るのは実用にならない。形状は CDN で配られる OpenFreeMap のベクトルタイル（中身は同じ OSM。東京駅の z14 で 0.3 秒・約 420KB）に変え、Overpass はピンの情報とカードに使う OSM タグの取得に使う
 - Overpass は利用規約に沿って控えめに使う: 同時に1件、サーバーのタイムアウト 60 秒・読み取り 90 秒、429/502/504 は 10 → 30 → 60 秒待って再試行、User-Agent は `aura-3d-maps/<版> (Android XR)`。予備の接続先は設定で持つだけにし、勝手に切り替えない
 - HTTP は `HttpURLConnection`（依存を増やさない）
 - **デモのデータ**: 東京駅の周辺（公共の場所）の OSM と標高タイルを `assets/demo/` に同梱する（開発時に1回だけ取得）。通信できない室内での確認と受け入れに使う。デモの現在地は東京駅丸の内駅前広場

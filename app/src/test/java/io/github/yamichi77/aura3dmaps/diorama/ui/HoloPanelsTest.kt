@@ -1,6 +1,10 @@
 package io.github.yamichi77.aura3dmaps.diorama.ui
 
 import androidx.activity.ComponentActivity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -12,6 +16,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -26,6 +31,10 @@ import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
+import io.github.yamichi77.aura3dmaps.data.wikidata.CommonsPhoto
+import io.github.yamichi77.aura3dmaps.data.wikidata.CommonsPhotoClient
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataDate
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataDetails
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.location.LocationSample
@@ -51,7 +60,7 @@ class HoloPanelsTest {
     private val poi = Poi("building:1", "サンプルタワー", center, PoiCategory.TOWER, 38.0, HeightSource.LEVELS,
         null, 0.9, tags = mapOf("building:levels" to "12"), source = PoiSource.OSM)
     private val details = PinDetails(poi, "東京都千代田区丸の内", "展示室のある塔", "Wikipedia（CC BY-SA）",
-        12.0, "09:00–17:00", "https://example.org/")
+        12.0, "09:00–17:00", "https://example.org/", elevationFromGsi = true)
 
     @Test
     fun consoleCallsAllActionsIncludingArAndShowsReadoutsAndMotion() {
@@ -93,7 +102,7 @@ class HoloPanelsTest {
         val canToggle = mutableStateOf(false)
         compose.setContent {
             AdditiveDisplayTheme {
-                Box(Modifier.size(340.dp, 280.dp).background(Color.Black).testTag("card")) {
+                Box(Modifier.size(340.dp, 360.dp).background(Color.Black).testTag("card")) {
                     InfoCard(shown.value, loading.value, InfoCardActions(canToggleRealSpace = canToggle.value,
                         toggleRealSpace = { toggleCount++ }), AppMode.HOLO, LatLng(35.6800, 139.7660))
                 }
@@ -109,8 +118,8 @@ class HoloPanelsTest {
         }
         compose.onNodeWithTag("実空間ピン ON").performClick()
         compose.runOnIdle { assertEquals(1, toggleCount) }
-        for (label in listOf("展示室のある塔", "東京都千代田区丸の内", "約 38 m（12 階）", "標高 12 m", "塔",
-            "営業時間 09:00–17:00", "https://example.org/", "35.6812N 139.7671E", "© OpenStreetMap contributors",
+        for (label in listOf("展示室のある塔", "東京都千代田区丸の内", "約 38 m", "地上階数 12 階", "標高 12 m", "塔",
+            "営業時間 09:00–17:00", "https://example.org/", "© OpenStreetMap contributors",
             "Wikipedia（CC BY-SA）", "標高: 国土地理院")) {
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
@@ -129,6 +138,78 @@ class HoloPanelsTest {
         compose.onNodeWithText("高さ 333 m（Wikidata）").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("サンプルタワー").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("card").savePreview("holo-card")
+    }
+
+    @Test
+    fun richCardShowsPhotoSixFactsAndAttributions() {
+        val poster = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEEEEEE.toInt() }
+        Canvas(poster).apply {
+            drawColor(0xFF252525.toInt())
+            drawPath(Path().apply {
+                moveTo(80f, 12f)
+                lineTo(92f, 98f)
+                lineTo(120f, 148f)
+                lineTo(40f, 148f)
+                lineTo(68f, 98f)
+                close()
+            }, paint)
+            paint.color = 0xFF555555.toInt()
+            for (y in 90..140 step 12) drawRect(64f, y.toFloat(), 96f, y + 4f, paint)
+        }
+        val rich = details.copy(
+            poi = poi.copy(name = "東京タワー", heightMeters = 332.6, heightSource = HeightSource.WIKIDATA),
+            wikidata = WikidataDetails(
+                types = listOf("電波塔"), inception = WikidataDate(1958, null, null),
+                opening = WikidataDate(1958, 12, 23), levels = 6.toBigDecimal(),
+                architects = listOf("設計者名"), operators = listOf("運営者名"), designations = listOf("登録有形文化財"),
+                website = "https://example.invalid/",
+            ),
+            photo = CommonsPhoto(CommonsPhotoClient.photoLuminanceMask(poster), "作者名", "CC BY-SA 4.0",
+                "https://commons.wikimedia.org/wiki/File:Sample.jpg"),
+            wikipediaArticleUrl = "https://ja.wikipedia.org/wiki/Example",
+        )
+        compose.setContent {
+            AdditiveDisplayTheme {
+                Box(Modifier.size(340.dp, 360.dp).background(Color.Black).testTag("card")) {
+                    InfoCard(rich, false, InfoCardActions(), AppMode.HOLO, LatLng(35.6800, 139.7660))
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("施設写真").assertIsDisplayed()
+        compose.onNodeWithText("写真: 作者名 / CC BY-SA 4.0 (Wikimedia Commons)", substring = true).assertIsDisplayed()
+        val rows = listOf("高さ 333 m（Wikidata）", "創設・開業 1958年", "地上階数 6 階", "設計者 設計者名",
+            "運営者 運営者名", "指定 登録有形文化財")
+        assertEquals(rows, rich.facts().map { it.text })
+        for (row in rows + listOf("展示室のある塔", "Wikidata", "Wikipedia（CC BY-SA）", "© OpenStreetMap contributors")) {
+            compose.onNodeWithText(row).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithText("営業時間 09:00–17:00").assertDoesNotExist()
+        compose.onNodeWithText("標高: 国土地理院").assertDoesNotExist()
+        compose.onNodeWithTag("card").savePreview("info-card-rich-sources")
+        compose.onNodeWithContentDescription("施設写真").performScrollTo()
+        compose.onNodeWithTag("card").savePreview("info-card-rich")
+    }
+
+    @Test
+    fun sparseCardHasNoPhotoOrUnusedSources() {
+        val sparse = PinDetails(poi.copy(name = "小さな公園", heightMeters = null, heightSource = null,
+            category = PoiCategory.PARK, tags = emptyMap()), null, null, null, null, null, null)
+        compose.setContent {
+            AdditiveDisplayTheme {
+                Box(Modifier.size(390.dp, 381.dp).background(Color.Black).testTag("card")) {
+                    InfoCard(sparse, false, InfoCardActions(), AppMode.AR, LatLng(35.6800, 139.7660))
+                }
+            }
+        }
+        compose.onNodeWithText("小さな公園").assertIsDisplayed()
+        compose.onNodeWithText("© OpenStreetMap contributors").assertIsDisplayed()
+        compose.onNodeWithContentDescription("施設写真").assertDoesNotExist()
+        compose.onNodeWithText("Wikimedia Commons", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Wikidata").assertDoesNotExist()
+        compose.onNodeWithText("Wikipedia", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("高さ 不明").assertDoesNotExist()
+        compose.onNodeWithTag("card").savePreview("info-card-sparse")
     }
 
     @Test

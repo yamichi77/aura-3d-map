@@ -6,7 +6,10 @@ import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.osm.PoiClassifier
+import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaSummaryClient
 import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaSummarySource
+import io.github.yamichi77.aura3dmaps.data.wikidata.CommonsPhoto
+import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataDetails
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -15,32 +18,50 @@ class PinDetailsRepository(
     private val geocoder: ReverseGeocoder,
     private val wikipedia: WikipediaSummarySource,
     private val groundElevation: suspend (LatLng, Boolean) -> Double?,
+    private val wikidata: suspend (String) -> WikidataDetails? = { null },
+    private val commonsPhoto: suspend (String) -> CommonsPhoto? = { null },
 ) {
     private val addresses = LinkedHashMap<LatLng, String>(64, 0.75f, true)
 
     suspend fun details(poi: Poi, demo: Boolean = false): PinDetails = coroutineScope {
         val address = async { addressAt(poi.position) }
-        val summary = async { optionalData { wikipedia.summary(poi.tags["wikipedia"]) }?.takeIf(String::isNotBlank) }
+        val entity = async { poi.tags["wikidata"]?.let { optionalData { wikidata(it) } } }
+        val summary = async {
+            val explicit = poi.tags["wikipedia"]
+            val tag = explicit?.takeIf { WikipediaSummaryClient.japaneseTitle(it) != null }
+                ?: entity.await()?.japaneseArticle?.let { "ja:$it" }
+            val text = tag?.let { optionalData { wikipedia.summary(it) } }?.takeIf(String::isNotBlank)
+            text?.let { it to WikipediaSummaryClient.articleUrl(tag) }
+        }
+        val photo = async { entity.await()?.image?.let { optionalData { commonsPhoto(it) } } }
         val elevation = async {
             optionalData { groundElevation(poi.position, demo) }?.takeIf(Double::isFinite)
-                ?: PoiClassifier.parseHeight(poi.tags["ele"])
-                ?: poi.groundElevationMeters
         }
-        val wikiText = summary.await()
+        val item = entity.await()
+        val wiki = summary.await()
         val osmText = poi.tags["description"]?.trim()?.takeIf(String::isNotEmpty)
+        val fullDescription = wiki?.first ?: item?.description ?: osmText
+        val description = fullDescription?.let(::shorten)
         val fromOsm = poi.source == PoiSource.OSM || poi.source == PoiSource.DEMO
+        val gsiElevation = elevation.await()
         PinDetails(
             poi = poi,
             address = address.await() ?: osmAddress(poi.tags),
-            description = (wikiText ?: osmText)?.let(::shorten),
+            description = description,
             descriptionSource = when {
-                wikiText != null -> "Wikipedia（CC BY-SA）"
+                wiki != null -> "Wikipedia（CC BY-SA）"
+                item?.description != null -> "Wikidata"
                 osmText != null && fromOsm -> "© OpenStreetMap contributors"
                 else -> null
             },
-            groundElevationMeters = elevation.await(),
+            groundElevationMeters = gsiElevation ?: PoiClassifier.parseHeight(poi.tags["ele"]) ?: poi.groundElevationMeters,
             openingHours = poi.tags["opening_hours"]?.trim()?.takeIf(String::isNotEmpty),
-            website = poi.tags["website"]?.trim()?.takeIf(String::isNotEmpty),
+            website = item?.website ?: poi.tags["website"]?.trim()?.takeIf(String::isNotEmpty),
+            wikidata = item,
+            photo = photo.await(),
+            wikipediaArticleUrl = wiki?.second,
+            descriptionShortened = fullDescription != description,
+            elevationFromGsi = gsiElevation != null,
         )
     }
 
