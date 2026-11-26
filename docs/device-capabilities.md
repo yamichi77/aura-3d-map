@@ -1,4 +1,4 @@
-# XREAL AURA 実機能力調査（T7）
+# XREAL AURA 実機能力調査
 
 ## 接続と装着なしの確認（2026-11-26）
 
@@ -17,3 +17,19 @@
 | 水平・30°の面への入力 | `platetest` のタップ、ドラッグ、長押しの各件数 | 装着確認待ち |
 | 実空間の札と頭の向き | `artest` の `pin`、`lock`、`compass`、`catch` | 装着確認待ち |
 | 現在地、Overpass、VPS | 現在地モードの施設表示と `AuraGeo` の状態 | 装着確認待ち |
+
+## T9 クラッシュ修正と非装着での起動（2026-11-26）
+
+- SceneCore 1.1.0-alpha02 の `COLOR` は `UBYTE4_NORM` を受け付ける。修正前の `FLOAT4` は `VertexAttributeDescriptor` が拒否し、`MeshLayerEntity` のクラス初期化で `ExceptionInInitializerError` になった（`build/device-check/20261126-210229-1175/log.txt`）。
+- 修正版をワイヤレスデバッグで AURA にインストールし、端末の `dalvikvm` からインストール済み APK の `MeshLayerEntity` を初期化した。例外なしで `POSITION FLOAT3` と `COLOR UBYTE4_NORM` の組み合わせが通り、SceneCore の頂点ストライドは 16 バイトだった。RGBA のパッキングも確認した（`build/device-check/t9-layout-probe/log.txt`）。頂点色が無照明の素材でどう見えるかは装着確認待ち。
+- 8 ビットのアルファ値では 30% を最近接に丸めると `77/255` になる。PLAN §8 の不透明度上限を維持するため、30% 以下のアルファ値は `76/255` 以下に収める。レーダー掃引面と歩行中に減光する AR の点に適用される。
+- 診断の起動時は `mWakefulness=Asleep`、`mLastSleepReason=xr_doff`。`holotest` の起動後に読み取った XR の空間機能は `SpatialAudio` のみだった。`KEYCODE_WAKEUP` で一時的に `Awake` になっても、すぐ `xr_doff` の `Asleep` に戻った。
+- `holotest` は `mode=holotest demo=tokyo`、`SPATIAL PASS` まで到達した。90 秒間で当該アプリの `AndroidRuntime` 例外は出ず、`holotest step=` と `holotest done` のログは出なかった。東京駅デモの形状作成時間・三角形数・アップロード時間・フレーム間隔は未計測。最終 APK のログは `build/device-check/20261126-211354-3414/log.txt`。
+
+| 診断 | 非装着での到達点 | ログ |
+| --- | --- | --- |
+| `meshprobe` | `mode=meshprobe demo=tokyo`、`SPATIAL PASS`。頂点色の板・入力・負荷計測のログは未出力 | `build/device-check/20261126-210945-1874/log.txt` |
+| `platetest` | `mode=platetest demo=tokyo`、`SPATIAL PASS`。`FLAT`、`TILTED` の開始・入力数は未出力 | `build/device-check/20261126-211040-2303/log.txt` |
+| `artest` | `mode=artest demo=tokyo`、`SPATIAL PASS`。POI 件数・札・ロックオンのログは未出力 | `build/device-check/20261126-211133-2720/log.txt` |
+
+3 診断とも待機時間内に当該アプリの `AndroidRuntime` 例外は出なかった。スクリプトは各診断の `done` が出ないため、`holotest` を含め終了コード 1 を返した。最終 APK でも 3 診断を起動し、それぞれ `SPATIAL PASS` とプロセスの生存を確認した（`build/device-check/t9-layout-probe/final-launches.txt`）。

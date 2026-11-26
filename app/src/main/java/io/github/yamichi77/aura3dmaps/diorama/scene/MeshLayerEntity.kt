@@ -77,7 +77,7 @@ internal class MeshLayerEntity(
         val positionLayout = VertexLayout.Builder().addAttribute(VertexAttribute.POSITION, VertexAttributeType.FLOAT3)
             .build()
         val colorLayout = VertexLayout.Builder().addAttribute(VertexAttribute.POSITION, VertexAttributeType.FLOAT3)
-            .addAttribute(VertexAttribute.COLOR, VertexAttributeType.FLOAT4).build()
+            .addAttribute(VertexAttribute.COLOR, VertexAttributeType.UBYTE4_NORM).build()
     }
 }
 

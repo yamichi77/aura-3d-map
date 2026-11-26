@@ -69,24 +69,27 @@ class HoloSceneModelTest {
     }
 
     @Test
-    fun packsFloat3ThenRgbaAndIntIndicesInNativeOrder() {
+    fun packsFloat3ThenRgbaBytesAndIntIndicesInNativeOrder() {
         val positions = floatArrayOf(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f)
         val colors = floatArrayOf(1f, 0f, 0f, 0.25f, 0f, 1f, 0f, 0.5f, 0f, 0f, 1f, 0.75f)
+        val expectedRgba = intArrayOf(255, 0, 0, 64, 0, 255, 0, 128, 0, 0, 255, 191)
         val indices = intArrayOf(2, 0, 1)
         val mesh = MeshData(positions, colors, indices)
         val packed = checkNotNull(mesh.pack(true))
         assertEquals(3, packed.vertexCount)
         assertEquals(3, packed.indexCount)
-        assertEquals(28, packed.stride)
-        assertEquals(84, packed.vertices.remaining())
+        assertEquals(16, packed.stride)
+        assertEquals(48, packed.vertices.remaining())
         assertEquals(ByteOrder.nativeOrder(), packed.vertices.order())
-        val vertices = packed.vertices.asFloatBuffer()
+        val vertices = packed.vertices.duplicate().order(packed.vertices.order())
         repeat(3) { vertex ->
-            val values = FloatArray(7)
-            vertices.get(values)
             assertArrayEquals(
-                positions.copyOfRange(3 * vertex, 3 * vertex + 3) + colors.copyOfRange(4 * vertex, 4 * vertex + 4),
-                values, 0f,
+                positions.copyOfRange(3 * vertex, 3 * vertex + 3),
+                FloatArray(3) { vertices.getFloat() }, 0f,
+            )
+            assertArrayEquals(
+                expectedRgba.copyOfRange(4 * vertex, 4 * vertex + 4),
+                IntArray(4) { vertices.get().toUByte().toInt() },
             )
         }
         val packedIndices = IntArray(3)
@@ -100,5 +103,24 @@ class HoloSceneModelTest {
         assertEquals(36, fallback.vertices.remaining())
         assertEquals(Rgba(1f / 3, 1f / 3, 1f / 3, 0.5f), fallback.materialColor)
         assertEquals(0.30f, checkNotNull(mesh.pack(false, fallbackAlphaLimit = 0.30f)).materialColor.alpha)
+    }
+
+    @Test
+    fun clampsPackedColorChannelsToUnsignedByteRange() {
+        val mesh = MeshData(FloatArray(3), floatArrayOf(-0.5f, 1.5f, 0.5f, 1f), intArrayOf(0, 0, 0))
+        val vertices = checkNotNull(mesh.pack(true)).vertices
+
+        assertArrayEquals(intArrayOf(0, 255, 128, 255), IntArray(4) { vertices.get(12 + it).toUByte().toInt() })
+    }
+
+    @Test
+    fun packedSweepAlphaStaysWithinSurfaceLimit() {
+        val sweep = BaseMesher.build().sweep
+        val packed = checkNotNull(sweep.pack(true))
+
+        val maxAlpha = (0 until packed.vertexCount).maxOf { vertex ->
+            packed.vertices.get(vertex * packed.stride + 15).toUByte().toInt()
+        }
+        assertEquals(76, maxAlpha)
     }
 }
