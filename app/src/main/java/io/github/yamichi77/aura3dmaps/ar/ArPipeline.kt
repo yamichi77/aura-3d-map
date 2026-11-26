@@ -5,7 +5,7 @@ import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
-
+import io.github.yamichi77.aura3dmaps.data.osm.PoiClassifier
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloController
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import io.github.yamichi77.aura3dmaps.geo.LatLng
@@ -46,12 +46,37 @@ internal class ArPipeline(private val elevations: ElevationModel, demoTokyo: Boo
     // Keep both landmarks in the demo despite the dense POIs around Tokyo Station.
     private val priorityPinIds = if (demoTokyo) DemoDataset.TOKYO_AR_LANDMARK_IDS else emptySet()
 
-    suspend fun project(input: ArProjectionInput): ArProjectionFrame {
+    suspend fun project(input: ArProjectionInput, logStage: ((String, Long) -> Unit)? = null): ArProjectionFrame {
+        var started = System.nanoTime()
+        val candidates = if (input.mode == AppMode.AR) rankedCandidates(input) else input.pins
+        logStage?.invoke("rank", System.nanoTime() - started)
+        started = System.nanoTime()
         val heights = elevations.resolve(
-            input.position, input.pins, input.floorOffsetMeters, input.vpsMslAltitudeMeters, input.gpsMslAltitudeMeters,
+            input.position, candidates, input.floorOffsetMeters, input.vpsMslAltitudeMeters, input.gpsMslAltitudeMeters,
         )
-        val placements = ArProjection.place(input.pins, ArFix(input.position, input.eye, input.north, heights))
-        return ArProjectionFrame(input, PinDeclutter.select(placements, input.selectedPinId, priorityPinIds), placements, heights)
+        logStage?.invoke("elevation", System.nanoTime() - started)
+        started = System.nanoTime()
+        val placements = ArProjection.place(candidates, ArFix(input.position, input.eye, input.north, heights))
+        logStage?.invoke("projection", System.nanoTime() - started)
+        started = System.nanoTime()
+        val pins = PinDeclutter.select(placements, input.selectedPinId, priorityPinIds)
+        logStage?.invoke("declutter", System.nanoTime() - started)
+        return ArProjectionFrame(input, pins, placements, heights)
+    }
+
+    private fun rankedCandidates(input: ArProjectionInput): List<Poi> = input.pins.asSequence()
+        .filter(PoiClassifier::isArCandidate)
+        .mapNotNull { poi ->
+            val distance = ArProjection.distanceMeters(input.position, poi.position)
+            if (!ArProjection.inRange(poi, distance)) return@mapNotNull null
+            val score = PinDeclutter.score(poi, distance, input.selectedPinId, priorityPinIds)
+            poi to score
+        }
+        .sortedWith(compareByDescending<Pair<Poi, Double>> { it.second }.thenBy { it.first.id })
+        .take(MAX_CANDIDATES).map { it.first }.toList()
+
+    companion object {
+        const val MAX_CANDIDATES = 300
     }
 }
 

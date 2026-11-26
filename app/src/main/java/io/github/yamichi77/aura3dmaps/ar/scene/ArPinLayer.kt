@@ -5,7 +5,6 @@ import android.util.Log
 import android.view.View
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.xr.arcore.Anchor
 import androidx.xr.arcore.AnchorCreateSuccess
 import androidx.xr.arcore.TrackingState
@@ -17,10 +16,12 @@ import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.ar.ArHiddenReason
+import io.github.yamichi77.aura3dmaps.ar.ArPinPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArSafety
 import io.github.yamichi77.aura3dmaps.ar.ArPinColor
 import io.github.yamichi77.aura3dmaps.ar.ArPinVisual
 import io.github.yamichi77.aura3dmaps.ar.ArPresentation
+import io.github.yamichi77.aura3dmaps.ar.PinDeclutter
 import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshPalette
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.diorama.geometry.mesh
@@ -38,12 +39,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.min
-import kotlin.math.tan
 
 internal class ArPinLayer(
     private val session: Session,
     private val owners: View,
     private val vertexColors: Boolean,
+    private val diagnose: Boolean,
     private val onSelect: (String) -> Unit,
 ) {
     private val scene = session.scene
@@ -65,11 +66,20 @@ internal class ArPinLayer(
     val hasAnchoredPanels get() = enabled && slots.any { it.visual.value != null }
     private var lastBillboardMillis = Long.MIN_VALUE
 
-    suspend fun initialize() {
-        repeat(16) { index ->
-            withFrameNanos { }
-            slots += Slot(index)
+    fun selectablePlacements(): List<ArPinPlacement> =
+        if (enabled) slots.mapNotNull(Slot::selectablePlacement) else emptyList()
+
+    private fun warmSlot(): Slot? {
+        if (slots.size >= PinDeclutter.MAX_VISIBLE) return null
+        val started = System.nanoTime()
+        return Slot(slots.size).also {
+            slots += it
+            logTiming("panelCreate", started, "slot=${slots.size}")
         }
+    }
+
+    private fun logTiming(stage: String, started: Long, fields: String) {
+        if (diagnose) Log.i("Aura3dAr", "timing stage=$stage elapsedMs=${(System.nanoTime() - started) / 1_000_000.0} $fields")
     }
 
     // Ported from aura-walk-info/spatial/SpatialMarks.kt. A single eye-position anchor owns the pool.
@@ -141,6 +151,7 @@ internal class ArPinLayer(
             dotsAlpha = 0f
             dotsMayRender = false
             slots.forEach(Slot::hide)
+            warmSlot()
             return
         }
         val parent = checkNotNull(anchorSpace)
@@ -162,11 +173,18 @@ internal class ArPinLayer(
                 slot.fadeOut(deltaMillis, dimmed)
             }
         }
-        for (target in wanted) {
-            val id = target.placement.id
-            if (id in reserved) continue
-            val slot = slots.firstOrNull { it.visual.value == null } ?: break
-            slot.update(target, presentation.eye, parent, directInput, quantumArrivals[id], true, now, deltaMillis)
+        // Reuse the other slots as-is. Creating a panel or binding a new label touches XR on main.
+        val next = wanted.firstOrNull { it.placement.id !in reserved }
+        if (next == null) {
+            warmSlot()
+        } else {
+            val slot = slots.firstOrNull { it.visual.value == null } ?: warmSlot()
+            if (slot != null) {
+                val started = System.nanoTime()
+                val id = next.placement.id
+                slot.update(next, presentation.eye, parent, directInput, quantumArrivals[id], true, now, deltaMillis)
+                logTiming("panelAssign", started, "id=$id")
+            }
         }
 
         if (updatePose || dotMotion != motion || hiddenDots != suppressed) {
@@ -242,6 +260,8 @@ internal class ArPinLayer(
 
     private inner class Slot(index: Int) {
         val visual = mutableStateOf<ArPinVisual?>(null)
+        var selectablePlacement: ArPinPlacement? = null
+            private set
         private val clickable = mutableStateOf(false)
         private val reveal = mutableFloatStateOf(1f)
         val panel = TablePanel(session, root, "AR pin $index", 1f, 1f, Pose.Identity, owners, IntSize2d(384, 240)) {
@@ -258,6 +278,7 @@ internal class ArPinLayer(
                    updatePose: Boolean, now: Long, delta: Long) {
             val first = visual.value == null
             visual.value = pin
+            selectablePlacement = pin.placement
             clickable.value = directInput
             reveal.floatValue = arrival?.let { ((now - it) / QuantumTransitionMillis.toFloat()).coerceIn(0f, 1f) } ?: 1f
             if (updatePose || first) {
@@ -283,6 +304,7 @@ internal class ArPinLayer(
         }
 
         fun fadeOut(delta: Long, dimmed: Boolean) {
+            selectablePlacement = null
             clickable.value = false
             val pin = visual.value ?: return
             if (dimmed && pin.showLabel) visual.value = pin.copy(showLabel = false)
@@ -295,6 +317,7 @@ internal class ArPinLayer(
         fun hide() {
             if (visual.value != null) panel.entity.setEnabled(false)
             visual.value = null
+            selectablePlacement = null
             fade = 0f
             clickable.value = false
         }

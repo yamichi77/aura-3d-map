@@ -9,6 +9,7 @@ import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
 import io.github.yamichi77.aura3dmaps.diorama.scene.yawPose
+import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.heading.NorthSource
 import io.github.yamichi77.aura3dmaps.location.MotionState
@@ -47,6 +48,28 @@ class ArIntegrationTest {
         assertEquals(listOf(overlap.id), result.pins.dots.map { it.id })
         assertEquals(ElevationSource.GPS, result.elevations.getValue(tower.id).source)
         assertEquals(12.0, result.elevations.getValue(tower.id).eyeAltitudeMeters)
+    }
+
+    @Test
+    fun capsRankedCandidatesBeforeResolvingElevationAndCapsDots() = runTest {
+        val low = (1..300).map { index ->
+            tower.copy(id = "low-$index", position = pointAt(500.0 + index / 10.0, 0.0), importance = 0.2)
+        }
+        val top = tower.copy(id = "top", position = pointAt(800.0, 0.0), importance = 1.0)
+        val outOfRange = top.copy(id = "too-far", position = pointAt(11_000.0, 0.0))
+        val lookedUp = mutableSetOf<LatLng>()
+        val pipeline = ArPipeline(ElevationModel(GroundElevation {
+            lookedUp += it
+            null
+        }))
+        val frame = pipeline.project(input.copy(pins = low + top + outOfRange))
+        assertEquals(300, frame.placements.size)
+        assertEquals(top.id, frame.pins.visible.single().id)
+        assertEquals(40, frame.pins.dots.size)
+        assertEquals(low.take(40).map { it.id }, frame.pins.dots.map { it.id })
+        assertEquals(301, lookedUp.size) // Eye plus the 300 admitted candidates.
+        assertFalse(low.last().position in lookedUp)
+        assertFalse(outOfRange.position in lookedUp)
     }
 
     @Test

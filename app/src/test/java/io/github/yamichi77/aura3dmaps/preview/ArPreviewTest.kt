@@ -11,10 +11,12 @@ import io.github.yamichi77.aura3dmaps.data.elevation.DemDecoder
 import io.github.yamichi77.aura3dmaps.data.elevation.DemTileSource
 import io.github.yamichi77.aura3dmaps.data.elevation.ElevationRepository
 import io.github.yamichi77.aura3dmaps.data.model.HeightSource
+import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
 import io.github.yamichi77.aura3dmaps.data.osm.PoiAreaRepository
+import io.github.yamichi77.aura3dmaps.data.osm.PoiClassifier
 import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
@@ -34,7 +36,7 @@ class ArPreviewTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun writesNorthAndSouthTokyoPreviews() = runTest {
+    fun writesTokyoPreviewsFacingSkytreeAndTokyoTower() = runTest {
         val directory = File(if (File("src/test").isDirectory) ".." else ".", "build/previews")
         val assets = File("src/main/assets")
         val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
@@ -58,6 +60,16 @@ class ArPreviewTest {
         val frame = ArPipeline(
             ElevationModel(GroundElevation { elevation.groundElevation(it, demo = true) }), demoTokyo = true,
         ).project(input)
+        val candidates = pois.filter(PoiClassifier::isArCandidate)
+        val excludedNames = listOf("東京メトロ半蔵門線 : 渋谷→押上", "千代田区", "環状三号線", "外堀通り", "タリーズコーヒー", "お茶の水 大勝軒")
+        for (name in excludedNames) {
+            assertTrue("Expected legacy POI $name", pois.any { it.name == name })
+            assertTrue("Admitted legacy POI $name", candidates.none { it.name == name })
+        }
+        assertTrue(frame.placements.any { it.poi.category == PoiCategory.STATION })
+        assertTrue(frame.placements.any { it.poi.category == PoiCategory.TEMPLE_SHRINE })
+        println("Tokyo AR: feed=${pois.size} classified=${candidates.size} projected=${frame.placements.size} " +
+            "labels=${frame.pins.visible.size} dots=${frame.pins.dots.size}")
         val labelled = frame.pins.visible.map { it.id }.toSet()
         for ((name, id) in mapOf("東京タワー" to "osm:relation:4247312", "東京スカイツリー" to "osm:way:288269147")) {
             val pin = frame.placements.single { it.id == id }
@@ -74,7 +86,7 @@ class ArPreviewTest {
         assertTrue("Tokyo Skytree height=${skytreeHeight}m", skytreeHeight >= 600.0)
         println("Tokyo Tower elevation=${tower.elevationDegrees}°, Tokyo Skytree height=${skytreeHeight}m " +
             "(${skytree.poi.heightSource})")
-        for ((name, bearing) in listOf("north" to 0.0, "south" to 180.0)) {
+        for ((name, bearing) in listOf("north-east" to skytree.bearingDegrees, "south-west" to tower.bearingDegrees)) {
             val visuals = ArSafety.filter(frame.pins, MotionState.STOPPED, true, north, Vec3.ZERO, -bearing)
             val file = File(directory, "ar-demo-tokyo-$name.png")
             val visibleHeads = PreviewRenderer.writeArPng(file, visuals, bearing)

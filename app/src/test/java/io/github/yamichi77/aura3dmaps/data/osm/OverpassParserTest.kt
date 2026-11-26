@@ -50,8 +50,38 @@ class OverpassParserTest {
         MapFeaturesCodec.writeGzip(withExtraTag, output)
         assertEquals(map, MapFeaturesCodec.readGzip(output.toByteArray().inputStream()))
         val museum = map.pois.single { it.category == PoiCategory.MUSEUM }
-        assertEquals(mapOf("wikipedia" to "ja:試験館", "ele" to "-3 m", "addr:city" to "試験市"), museum.tags)
+        assertEquals(mapOf("wikipedia" to "ja:試験館", "ele" to "-3 m", "addr:city" to "試験市",
+            "tourism" to "museum"), museum.tags)
         assertThrows(JSONException::class.java) { OverpassParser.parse("""{"elements":[],"remark":"timeout"}""") }
+    }
+
+    @Test
+    fun filtersLinearAndRetailFeaturesEvenWhenTheyHaveWikipediaArticles() {
+        fun classify(id: String, tags: Map<String, String>) =
+            PoiClassifier.classify(id, LatLng(0.0, 0.0), mapOf("name" to "試験", "wikipedia" to "ja:試験") + tags)
+        val excluded = listOf(
+            "osm:relation:1" to mapOf("type" to "route", "route" to "subway"),
+            "osm:relation:2" to mapOf("type" to "boundary"),
+            "osm:relation:3" to mapOf("boundary" to "administrative"),
+            "osm:way:4" to mapOf("highway" to "primary"),
+            "osm:way:5" to mapOf("railway" to "subway"),
+            "osm:way:6" to mapOf("waterway" to "river"),
+            "osm:node:7" to mapOf("amenity" to "cafe", "height" to "39.9"),
+            "osm:node:8" to mapOf("amenity" to "restaurant", "cuisine" to "ramen"),
+            "osm:node:9" to mapOf("shop" to "convenience", "wikipedia" to "", "height" to "50"),
+        )
+        excluded.forEach { (id, tags) -> assertNull(id, classify(id, tags)) }
+        val kept = listOf(
+            mapOf("railway" to "station") to PoiCategory.STATION,
+            mapOf("man_made" to "tower") to PoiCategory.TOWER,
+            mapOf("amenity" to "place_of_worship") to PoiCategory.TEMPLE_SHRINE,
+            mapOf("shop" to "department_store", "building" to "retail", "height" to "40") to PoiCategory.LANDMARK,
+        )
+        kept.forEach { (tags, category) ->
+            val poi = checkNotNull(classify("osm:way:10", tags))
+            assertEquals(category, poi.category)
+            assertTrue(PoiClassifier.isArCandidate(poi))
+        }
     }
 
     @Test

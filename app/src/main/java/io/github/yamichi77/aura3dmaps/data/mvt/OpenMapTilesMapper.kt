@@ -101,14 +101,11 @@ internal object OpenMapTilesMapper {
         val classes = setOf(tags["class"], tags["subclass"])
         val category = when {
             classes.any { it in OverpassQueries.towers } -> PoiCategory.TOWER
-            classes.any { it in setOf("station", "halt", "tram_stop", "subway") } -> PoiCategory.STATION
+            classes.any { it in setOf("station", "railway_station", "subway_station") } -> PoiCategory.STATION
             classes.any { it in setOf("place_of_worship", "religion", "shrine", "temple", "church", "buddhist",
                 "shinto", "christian", "muslim", "jewish", "hindu") } -> PoiCategory.TEMPLE_SHRINE
             classes.any { it in setOf("museum", "gallery", "art_gallery") } -> PoiCategory.MUSEUM
-            classes.any { it in setOf("attraction", "historic", "monument", "memorial", "castle", "ruins",
-                "artwork", "viewpoint") } -> PoiCategory.LANDMARK
-            "park" in classes -> PoiCategory.PARK
-            "building" in classes -> PoiCategory.BUILDING
+            classes.any { it in setOf("attraction", "monument", "memorial", "castle") } -> PoiCategory.LANDMARK
             else -> return null
         }
         val identifier = feature.id?.toString() ?: feature.index.toString()

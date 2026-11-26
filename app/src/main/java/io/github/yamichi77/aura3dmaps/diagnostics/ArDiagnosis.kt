@@ -2,12 +2,17 @@ package io.github.yamichi77.aura3dmaps.diagnostics
 
 import android.util.Log
 import io.github.yamichi77.aura3dmaps.ar.ArSession
+import io.github.yamichi77.aura3dmaps.ar.ArPipeline
 import io.github.yamichi77.aura3dmaps.ar.LockOn
+import io.github.yamichi77.aura3dmaps.ar.PinDeclutter
 import io.github.yamichi77.aura3dmaps.ar.relativeBearing
+import io.github.yamichi77.aura3dmaps.ar.scene.CatchMesh
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
+import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
 import androidx.xr.runtime.math.Vector3
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
@@ -15,12 +20,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 private const val TAG = "Aura3dAr"
 
-internal suspend fun runArDiagnosis(ar: ArSession, pinLayerReady: () -> Boolean) = coroutineScope {
+internal suspend fun runArDiagnosis(ar: ArSession, catch: CatchMesh, pinLayerReady: () -> Boolean) = coroutineScope {
     var pass = 0
     var fail = 0
     fun check(name: String, ok: Boolean, fields: String) {
@@ -50,15 +56,18 @@ internal suspend fun runArDiagnosis(ar: ArSession, pinLayerReady: () -> Boolean)
                 val frame = ar.projection.value ?: ready
                 val labels = frame.pins.visible.map { it.id }.toSet()
                 val dots = frame.pins.dots.map { it.id }.toSet()
-                frame.placements.forEach { pin ->
-                    val display = when (pin.id) {
-                        in labels -> "label"
-                        in dots -> "dot"
-                        else -> "omitted"
+                withContext(Dispatchers.Default) {
+                    // Per-pin logging for the full feed stalled the main thread on the Tokyo demo.
+                    frame.placements.filter { it.id in labels || it.id in DemoDataset.TOKYO_AR_LANDMARK_IDS }.forEach { pin ->
+                        val display = when (pin.id) {
+                            in labels -> "label"
+                            in dots -> "dot"
+                            else -> "omitted"
+                        }
+                        Log.i(TAG, "pin name=${pin.poi.name} bearing=${pin.bearingDegrees.fmt()} distance=${pin.trueDistanceMeters.fmt()} " +
+                            "elevation=${pin.elevationDegrees.fmt()} render=${(pin.position - frame.input.eye).length().fmt()} " +
+                            "head=${pin.headSizeMeters.fmt()} display=$display")
                     }
-                    Log.i(TAG, "pin name=${pin.poi.name} bearing=${pin.bearingDegrees.fmt()} distance=${pin.trueDistanceMeters.fmt()} " +
-                        "elevation=${pin.elevationDegrees.fmt()} render=${(pin.position - frame.input.eye).length().fmt()} " +
-                        "head=${pin.headSizeMeters.fmt()} display=$display")
                 }
                 val landmarks = listOf(
                     Triple(DemoDataset.TOKYO_TOWER_ID, 218.0, 3_200.0),
@@ -71,35 +80,61 @@ internal suspend fun runArDiagnosis(ar: ArSession, pinLayerReady: () -> Boolean)
                         "id=$id height=${pin?.poi?.heightMeters} " +
                             "bearing=${pin?.bearingDegrees?.fmt()} distance=${pin?.trueDistanceMeters?.fmt()}")
                 }
-                check("declutter", labels.size <= 16, "labels=${labels.size} dots=${dots.size} projected=${frame.placements.size}")
+                check("declutter", labels.size <= PinDeclutter.MAX_VISIBLE && dots.size <= PinDeclutter.MAX_DOTS &&
+                    frame.placements.size <= ArPipeline.MAX_CANDIDATES,
+                    "labels=${labels.size} dots=${dots.size} projected=${frame.placements.size}")
                 Log.i(TAG, "artest BEGIN 今から最長20秒、札を正面に捉え、括弧が出る位置で頭を止めてください")
                 val initialLock = withTimeoutOrNull(20_000) { ar.presentation.first { it.lockedPinId != null } }?.lockedPinId
-                val before = ar.hud.value.compass.headBearingDegrees
-                Log.i(TAG, "artest BEGIN 今から最長20秒、頭を右に約90°向けてください。before=${before?.fmt()}")
-                val after = if (before != null) withTimeoutOrNull(20_000) {
-                    ar.hud.first {
-                        val bearingNow = it.compass.headBearingDegrees
-                        bearingNow != null && relativeBearing(bearingNow, before) in 75.0..105.0
-                    }.compass.headBearingDegrees
-                } else null
-                val turn = if (before != null && after != null) relativeBearing(after, before) else null
-                check("compass", turn != null, "before=${before?.fmt()} after=${after?.fmt()} turn=${turn?.fmt()}")
+                val compass = ArCompassTurn(ar.latestTrackedHead()?.yawDegrees)
+                Log.i(TAG, "artest BEGIN 今から20秒、頭を右に約90°向けて、その向きで止めてください。before=${compass.before?.fmt()}")
+                withTimeoutOrNull(20_000) {
+                    ar.headSamples.collect { sample ->
+                        if (sample != null && sample === ar.latestTrackedHead()) compass.observe(sample.yawDegrees)
+                    }
+                }
+                val turn = compass.peakTurn
+                val turnedRight = turn != null && turn in 75.0..105.0
+                check("compass", turnedRight, "before=${compass.before?.fmt()} after=${compass.after?.fmt()} " +
+                    "turn=${turn?.fmt()} samples=${compass.samples}")
                 val afterLock = ar.presentation.value.lockedPinId
-                check("lockOn", initialLock != null && turn != null && initialLock != afterLock,
+                check("lockOn", initialLock != null && turnedRight && initialLock != afterLock,
                     "beforeLock=$initialLock afterLock=$afterLock turn=${turn?.fmt()}")
             }
-            val count = ar.catchPressCount
-            Log.i(TAG, "artest BEGIN 今から最長12秒、札やカードから外れた場所を一度つまんでください。catch distance=${ar.debug.catchDistance}")
+            val count = catch.pinchCount
+            Log.i(TAG, "artest BEGIN 今から最長12秒、札に頭を向けて括弧を出し、札やカードから外れた空中を一度つまんでください。catch distance=${CatchMesh.DISTANCE_METERS}")
             val received = withTimeoutOrNull(12_000) {
-                while (ar.catchPressCount == count) delay(33)
-                ar.catchPressCount - count
+                while (catch.pinchCount == count) delay(33)
+                catch.pinchCount - count
             }
-            check("catch", received != null, "distance=${ar.debug.catchDistance} inputs=${received ?: 0}")
+            check("catch", received != null && catch.lastSelected != null,
+                "distance=${CatchMesh.DISTANCE_METERS} inputs=${received ?: 0} selected=${catch.lastSelected.takeIf { received != null }}")
         }
-        check("frame intervals", frames.count > 0, frames.logFields())
+        check("frame intervals", frames.count > 0 && frames.max <= 100.0, frames.logFields())
     } finally {
         changes.cancelAndJoin()
         Log.i(TAG, "artest done pass=$pass fail=$fail")
+    }
+}
+
+internal class ArCompassTurn(initialYaw: Double?) {
+    var before = initialYaw?.takeIf(Double::isFinite)
+        private set
+    var after: Double? = null
+        private set
+    var peakTurn: Double? = null
+        private set
+    var samples = 0
+        private set
+
+    fun observe(yaw: Double?) {
+        if (yaw == null || !yaw.isFinite()) return
+        samples++
+        val base = before ?: yaw.also { before = it }
+        val turn = relativeBearing(yaw * HeadingAxes.YAW_TO_CLOCKWISE, base * HeadingAxes.YAW_TO_CLOCKWISE)
+        if (abs(turn) > (peakTurn?.let(::abs) ?: -1.0)) {
+            after = yaw
+            peakTurn = turn
+        }
     }
 }
 
