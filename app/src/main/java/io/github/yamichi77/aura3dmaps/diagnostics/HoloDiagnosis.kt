@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.diagnostics
 
 import android.util.Log
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
+import io.github.yamichi77.aura3dmaps.data.osm.MapAreaSnapshot
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloAreaSource
 import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.last
@@ -46,10 +48,16 @@ internal suspend fun runHoloDiagnosis(
         scene.prepareView(next)
         scene.setLoading(true)
         try {
-            val snapshot = source.observe(next, demo = true).last()
-            pan?.tilesReady(snapshot.failedTiles)
-            lastBuild = scene.replaceContent(next.copy(rotationDegrees = 0.0), snapshot.features,
-                snapshot.features.pois + catalog.all().value, pan)
+            val snapshots = source.observe(next, demo = true)
+            suspend fun install(snapshot: MapAreaSnapshot) {
+                val shapesReady = snapshot.loadingTiles == 0
+                if (shapesReady) pan?.tilesReady(snapshot.failedTiles)
+                val built = scene.replaceContent(next.copy(rotationDegrees = 0.0, pan = null), snapshot.features,
+                    snapshot.features.pois + catalog.all().value, pan, shapesReady)
+                if (built != null) lastBuild = built
+            }
+            if (pan == null) install(snapshots.last())
+            else snapshots.conflate().collect { install(it) }
         } finally {
             scene.setLoading(false)
         }
@@ -65,13 +73,12 @@ internal suspend fun runHoloDiagnosis(
                 stats.geometry.mapTriangles <= 15_000 && stats.geometry.pinTriangles <= 5_000 &&
                 stats.baseTriangles <= 5_000 && (!updated || stats.buildMillis <= 120 && stats.maxLayerMillis <= 8) &&
                 frame.count > 0 && frame.p95 <= 14 && frame.max <= 50
-            val panPass = timing?.let { it.firstBuildingsMs <= 300 && it.completeMs.isFinite() &&
-                frame.count > 0 && frame.max <= 50 }
+            val panPass = timing?.let { it.flatShownMs <= 200 && frame.count > 0 && frame.max <= 50 }
             val stepPassed = if (pan) panPass == true && stats.triangles <= 70_000 else pass
             if (stepPassed) passed++ else failed++
             val panFields = timing?.let {
-                String.format(Locale.ROOT, " firstBuildingsMs=%.2f completeMs=%.2f",
-                    it.firstBuildingsMs, it.completeMs)
+                String.format(Locale.ROOT, " flatShownMs=%.2f riseStartMs=%.2f completeMs=%.2f",
+                    it.flatShownMs, it.riseStartMs, it.completeMs)
             }.orEmpty()
             Log.i(PROBE_TAG, String.format(Locale.ROOT,
                 "holotest step=%s build=%.2f upload=%.2f layerMax=%.2f triangles=%d skippedBuildings=%d frameP95=%.2f frameMax=%.2f%s %s",
@@ -118,7 +125,7 @@ internal suspend fun runHoloDiagnosis(
             view = holo.view.value
             val timing = checkNotNull(view.pan).also(HoloPanTiming::logRelease)
             installView(view, timing)
-            delay(650)
+            delay(1_400)
         }
     }
     if (step("interaction-ready") {

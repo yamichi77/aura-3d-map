@@ -16,8 +16,8 @@ import io.github.yamichi77.aura3dmaps.diagnostics.runHoloDiagnosis
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,12 +25,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Owns the table for one resumed Full Space session. */
@@ -133,12 +133,17 @@ internal class HoloSceneSession(
             .also { app.holoController = it }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun renderArea(scene: HoloTableScene, holo: HoloController) = coroutineScope {
-        val target = MutableStateFlow(Area(holo.view.value.center, holo.view.value.radiusMeters))
+        val initial = holo.view.value
+        val target = MutableStateFlow<Area?>(Area(initial.center, initial.radiusMeters, initial.pan))
         launch {
+            var previousPan = initial.pan
             holo.view.map { Area(it.center, it.radiusMeters, it.pan) to (it.drag != null) }.distinctUntilChanged()
-                .collect { (area, dragging) -> if (!dragging) target.value = area }
+                .collect { (area, dragging) ->
+                    if (!dragging) target.value = area
+                    else if (previousPan != null) target.value = null
+                    previousPan = area.pan
+                }
         }
         launch {
             // The root follows every input. Only request a new center on this cadence while dragging.
@@ -149,40 +154,52 @@ internal class HoloSceneSession(
             }
         }
         val demo = app.state.map { options.demoTokyo || it.holoNoFix }.distinctUntilChanged()
+        val installation = Mutex()
+        var areaJob: Job? = null
         try {
-            combine(target, demo) { area, offlineDemo -> area to offlineDemo }.flatMapLatest { (area, offlineDemo) ->
-                source.observe(area.view(), offlineDemo).map { area to it }
-            }.map { (area, snapshot) ->
-                val loading = snapshot.loadingTiles > 0
-                if (!loading) area.pan?.tilesReady(snapshot.failedTiles)
-                scene.setLoading(loading)
-                app.updateDataStatus(when {
-                    loading -> DataStatus.LINK
-                    snapshot.offline || snapshot.failedTiles > 0 -> DataStatus.OFFLINE
-                    else -> DataStatus.OK
-                })
-                Triple(area, snapshot.features, !loading)
-            }.filter { (_, features, finished) -> finished || features != MapFeatures() }
-                .map { (area, features) -> area to features }.distinctUntilChanged()
-                .combine(pinCatalog.all()) { (area, features), pins ->
-                    Triple(area, features, features.pois + pins.filter { it.source == PoiSource.USER || it.source == PoiSource.IMPORT })
-                }
-                .distinctUntilChanged().conflate()
-                .collect { (area, features, pins) ->
-                    fun isRelevant(): Boolean {
-                        val latest = holo.view.value
-                        return area.radius == latest.radiusMeters && area.pan === latest.pan &&
-                            (latest.drag != null || area.center == latest.center)
+            combine(target, demo) { area, offlineDemo -> area to offlineDemo }.collect { (area, offlineDemo) ->
+                // A canceled tile request can still be waiting on network I/O. Start the new area immediately.
+                areaJob?.cancel()
+                areaJob = area?.let { next ->
+                    launch {
+                        val view = next.view()
+                        fun isRelevant(): Boolean {
+                            val latest = holo.view.value
+                            return target.value == next && next.radius == latest.radiusMeters &&
+                                next.pan === latest.pan && (latest.drag != null || next.center == latest.center)
+                        }
+                        source.observe(view, offlineDemo).map { snapshot ->
+                            val loading = snapshot.loadingTiles > 0
+                            if (isRelevant()) {
+                                if (!loading) next.pan?.tilesReady(snapshot.failedTiles)
+                                scene.setLoading(loading)
+                                app.updateDataStatus(when {
+                                    loading -> DataStatus.LINK
+                                    snapshot.offline || snapshot.failedTiles > 0 -> DataStatus.OFFLINE
+                                    else -> DataStatus.OK
+                                })
+                            }
+                            snapshot.features to !loading
+                        }.distinctUntilChanged().combine(pinCatalog.all()) { (features, ready), pins ->
+                            Triple(features, features.pois + pins.filter {
+                                it.source == PoiSource.USER || it.source == PoiSource.IMPORT
+                            }, ready)
+                        }.distinctUntilChanged().conflate().collect { (features, pins, ready) ->
+                            if (!ready && next.pan == null && features == MapFeatures()) return@collect
+                            val remaining = UPDATE_MILLIS - (System.nanoTime() - lastBuildStart) / 1_000_000
+                            if (remaining > 0 && holo.view.value.drag != null) delay(remaining)
+                            installation.withLock {
+                                if (!isRelevant()) return@withLock
+                                scene.setView(holo.view.value)
+                                scene.prepareView(view)
+                                if (!isRelevant()) return@withLock
+                                lastBuildStart = System.nanoTime()
+                                scene.replaceContent(view, features, pins, next.pan, ready, ::isRelevant)
+                            }
+                        }
                     }
-                    val remaining = UPDATE_MILLIS - (System.nanoTime() - lastBuildStart) / 1_000_000
-                    if (remaining > 0 && holo.view.value.drag != null) delay(remaining)
-                    if (!isRelevant()) return@collect
-                    val view = area.view()
-                    scene.prepareView(view)
-                    if (!isRelevant()) return@collect
-                    lastBuildStart = System.nanoTime()
-                    scene.replaceContent(view, features, pins, area.pan, ::isRelevant)
                 }
+            }
         } finally {
             scene.setLoading(false)
         }

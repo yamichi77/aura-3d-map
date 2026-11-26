@@ -34,6 +34,10 @@ object BaseMesher {
         annulus(Vec3.ZERO, 0.025, 0.0235, 16, MeshPalette.cyan.withAlpha(0.50))
     }
 
+    internal fun panScanRing(radius: Double) = mesh {
+        annulus(Vec3(0.0, 0.002, 0.0), radius, radius - 0.006, 64, MeshPalette.cyan.withAlpha(0.30))
+    }
+
     private fun MeshBuilder.drawLocationRing() {
         annulus(Vec3(0.0, 0.0015, 0.0), 0.008, 0.0065, 24, MeshPalette.green)
     }

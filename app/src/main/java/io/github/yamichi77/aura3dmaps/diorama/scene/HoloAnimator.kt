@@ -25,6 +25,10 @@ internal object HoloAnimator {
     const val PIN_UPDATE_NANOS = 33_333_334L
     const val LANDING_RIPPLE_SECONDS = 1.20
     const val LOCATION_RIPPLE_SECONDS = 1.50
+    private const val RING_RISE_SECONDS = 0.40
+    private const val RING_DELAY_SECONDS = 0.12
+    const val RISE_SECONDS = RING_RISE_SECONDS + (BUILDING_RING_COUNT - 1) * RING_DELAY_SECONDS
+    private const val PIN_FALL_SECONDS = 0.20
 
     fun rimAlpha(phase: HoloPhase, elapsed: Double, index: Int): Float = when (phase) {
         HoloPhase.HIDDEN -> 0f
@@ -45,7 +49,7 @@ internal object HoloAnimator {
 
     fun ringScale(phase: HoloPhase, elapsed: Double, index: Int): Float = when (phase) {
         HoloPhase.HIDDEN, HoloPhase.ZOOM_WAIT -> 0f
-        HoloPhase.APPEARING -> easeOut((elapsed - BEFORE_BUILDINGS_SECONDS - index * 0.12) / 0.40)
+        HoloPhase.APPEARING -> riseScale(elapsed - BEFORE_BUILDINGS_SECONDS, index)
         HoloPhase.DISAPPEARING ->
             1f - easeOut((elapsed - (BUILDING_RING_COUNT - 1 - index) * 0.07) / 0.25)
         HoloPhase.ZOOM_OUT -> 1f - easeOut(elapsed / ZOOM_OUT_SECONDS)
@@ -53,15 +57,26 @@ internal object HoloAnimator {
         HoloPhase.VISIBLE -> 1f
     }
 
-    fun pinLandingTime(index: Int): Double = 1.80 + index % 6 * 0.016
+    fun riseScale(elapsed: Double, index: Int): Float =
+        easeOut((elapsed - index * RING_DELAY_SECONDS) / RING_RISE_SECONDS)
 
-    fun pinFallHeight(elapsed: Double, index: Int): Double {
-        val progress = ((elapsed - (pinLandingTime(index) - 0.20)) / 0.20).coerceIn(0.0, 1.0)
+    fun pinDropLandingTime(index: Int): Double = PIN_FALL_SECONDS + index % 6 * 0.016
+
+    fun pinLandingTime(index: Int): Double = 1.60 + pinDropLandingTime(index)
+
+    fun pinDropHeight(elapsed: Double, index: Int): Double {
+        val progress = ((elapsed - (pinDropLandingTime(index) - PIN_FALL_SECONDS)) / PIN_FALL_SECONDS)
+            .coerceIn(0.0, 1.0)
         return 0.06 * (1 - progress * progress)
     }
 
+    fun pinDropAlpha(elapsed: Double, index: Int): Float =
+        ((elapsed - pinDropLandingTime(index) + PIN_FALL_SECONDS) / 0.05).unit()
+
+    fun pinFallHeight(elapsed: Double, index: Int): Double = pinDropHeight(elapsed - 1.60, index)
+
     fun pinAlpha(phase: HoloPhase, elapsed: Double, index: Int): Float = when (phase) {
-        HoloPhase.APPEARING -> ((elapsed - pinLandingTime(index) + 0.20) / 0.05).unit()
+        HoloPhase.APPEARING -> pinDropAlpha(elapsed - 1.60, index)
         HoloPhase.DISAPPEARING -> (1 - elapsed / 0.25).unit()
         else -> ringScale(phase, elapsed, index = 0)
     }

@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.diorama.scene
 
 import io.github.yamichi77.aura3dmaps.diorama.geometry.BaseMesher
+import io.github.yamichi77.aura3dmaps.diorama.geometry.BUILDING_RING_COUNT
 import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshData
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Rgba
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
@@ -58,6 +59,63 @@ class HoloSceneModelTest {
         assertEquals(0f, HoloAnimator.ringScale(HoloPhase.ZOOM_OUT, 0.25, 0))
         assertEquals(0f, HoloAnimator.ringScale(HoloPhase.ZOOM_WAIT, 1.0, 0))
         assertEquals(1f, HoloAnimator.ringScale(HoloPhase.ZOOM_IN, 0.50, 5))
+    }
+
+    @Test
+    fun panShowsFlatAndScansWhileSinkingThenRaisesRingsAndDropsPins() {
+        val release = 1_000_000_000L
+        val pan = HoloPanTransition(release, List(BUILDING_RING_COUNT) { 1f })
+        fun at(ms: Long) = release + ms * 1_000_000
+
+        assertEquals(HoloPanTransition.Stage.SINKING, pan.stage(at(0)))
+        assertFalse(pan.flatShown)
+        pan.showFlat()
+        assertTrue(pan.flatShown)
+        assertFalse(pan.canRise(at(100)))
+        assertEquals(0.5f, pan.ringScale(at(100), 0), 1e-6f)
+        assertEquals(0.5f, pan.ringScale(at(100), 5), 1e-6f)
+        assertEquals(0.2f, pan.scanProgress(at(100)), 1e-6f)
+        assertEquals(0f, pan.ringScale(at(200), 5))
+        assertEquals(HoloPanTransition.Stage.WAITING, pan.stage(at(200)))
+        assertEquals(1f, pan.scanProgress(at(500)))
+        assertEquals(1f, pan.scanProgress(at(650)))
+        assertEquals(null, pan.dropElapsed(at(650)))
+
+        pan.beginRise(at(650))
+        assertEquals(HoloPanTransition.Stage.RISING, pan.stage(at(650)))
+        assertTrue(pan.ringScale(at(750), 0) > 0f)
+        assertEquals(0f, pan.ringScale(at(750), 1))
+        assertEquals(1f, pan.ringScale(at(1_050), 0))
+        assertEquals(0f, pan.ringScale(at(1_250), 5))
+        assertEquals(1f, pan.ringScale(at(1_650), 5))
+        assertEquals(HoloPanTransition.Stage.DROPPING, pan.stage(at(1_650)))
+        assertEquals(0.06, HoloAnimator.pinDropHeight(checkNotNull(pan.dropElapsed(at(1_650))), 0), 1e-8)
+        assertEquals(0.045, HoloAnimator.pinDropHeight(checkNotNull(pan.dropElapsed(at(1_750))), 0), 1e-8)
+        assertEquals(0.0, HoloAnimator.pinDropHeight(checkNotNull(pan.dropElapsed(at(1_850))), 0), 1e-8)
+        assertEquals(HoloPanTransition.Stage.COMPLETE, pan.stage(at(1_931)))
+    }
+
+    @Test
+    fun repeatingPanSinksFromTheInterruptedRingScalesAndWaitsForItsOwnMap() {
+        val first = HoloPanTransition(0L, List(BUILDING_RING_COUNT) { 1f })
+        first.showFlat()
+        first.beginRise(200_000_000L)
+        val nextRelease = 380_000_000L
+        val scales = List(BUILDING_RING_COUNT) { first.ringScale(nextRelease, it) }
+        val next = HoloPanTransition(nextRelease, scales)
+
+        assertEquals(HoloPanTransition.Stage.SINKING, next.stage(nextRelease))
+        assertEquals(scales[0], next.ringScale(nextRelease, 0))
+        assertEquals(0f, next.ringScale(nextRelease, 5))
+        assertEquals(0f, next.scanProgress(nextRelease))
+        assertFalse(next.flatShown)
+        assertEquals(0f, next.ringScale(581_000_000L, 0))
+        assertFalse(next.canRise(581_000_000L))
+        next.showFlat()
+        assertTrue(next.canRise(581_000_000L))
+        next.beginRise(581_000_000L)
+        assertEquals(0f, next.ringScale(581_000_000L, 0))
+        assertEquals(HoloPanTransition.Stage.RISING, next.stage(681_000_000L))
     }
 
     @Test

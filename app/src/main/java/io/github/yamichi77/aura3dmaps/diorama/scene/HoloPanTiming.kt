@@ -4,11 +4,13 @@ import android.util.Log
 import java.util.Locale
 
 /** Monotonic timeline from releasing the plate to submitting the replacement scene. */
-internal class HoloPanTiming(private val releaseNs: Long = System.nanoTime()) {
+internal class HoloPanTiming(val releaseNs: Long = System.nanoTime()) {
     private var tilesNs: Long? = null
-    private var buildingsNs: Long? = null
+    private var flatNs: Long? = null
+    private var riseNs: Long? = null
     private var fullNs: Long? = null
-    val firstBuildingsMs get() = buildingsNs?.let(::sinceRelease) ?: Double.NaN
+    val flatShownMs get() = flatNs?.let(::sinceRelease) ?: Double.NaN
+    val riseStartMs get() = riseNs?.let(::sinceRelease) ?: Double.NaN
     val completeMs get() = fullNs?.let(::sinceRelease) ?: Double.NaN
 
     fun logRelease() {
@@ -25,14 +27,21 @@ internal class HoloPanTiming(private val releaseNs: Long = System.nanoTime()) {
     fun geometryReady(buildMs: Double, triangles: Int) =
         log("geometryReady", System.nanoTime(), "buildMs=%.2f triangles=%d", buildMs, triangles)
 
-    fun buildingsSubmitted() {
-        if (buildingsNs != null) return
-        val now = System.nanoTime()
-        buildingsNs = now
-        log("buildingsSubmitted", now, "firstBuildingsMs=%.2f", sinceRelease(now))
+    fun flatShown(flatTriangles: Int, gridTriangles: Int, now: Long = System.nanoTime()) {
+        if (flatNs != null) return
+        flatNs = now
+        log("flatShown", now, "flatShownMs=%.2f flatTriangles=%d gridTriangles=%d",
+            sinceRelease(now), flatTriangles, gridTriangles)
+    }
+
+    fun riseStarted(now: Long) {
+        if (riseNs != null) return
+        riseNs = now
+        log("riseStarted", now, "riseStartMs=%.2f", sinceRelease(now))
     }
 
     fun uploadReady(uploadMs: Double, maxLayerMs: Double) {
+        if (fullNs != null) return
         val now = System.nanoTime()
         fullNs = now
         log("uploadReady", now, "uploadMs=%.2f layerMaxMs=%.2f completeMs=%.2f", uploadMs, maxLayerMs, sinceRelease(now))

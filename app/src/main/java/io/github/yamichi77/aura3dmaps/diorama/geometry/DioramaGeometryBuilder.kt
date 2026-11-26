@@ -28,11 +28,7 @@ data class GeometryBudget(
 data class GeometryStats(
     val buildingFaceTriangles: List<Int>,
     val buildingEdgeTriangles: List<Int>,
-    val roadTriangles: Int,
-    val railTriangles: Int,
-    val waterTriangles: Int,
-    val parkTriangles: Int,
-    val gridTriangles: Int,
+    val flat: FlatGeometryStats,
     val pinTriangles: Int,
     val skippedBuildings: Int,
     val buildingsInRange: Int,
@@ -41,7 +37,12 @@ data class GeometryStats(
     val buildMillis: Double,
 ) {
     val buildingTriangles: Int get() = buildingFaceTriangles.sum() + buildingEdgeTriangles.sum()
-    val mapTriangles: Int get() = roadTriangles + railTriangles + waterTriangles + parkTriangles + gridTriangles
+    val roadTriangles get() = flat.roadTriangles
+    val railTriangles get() = flat.railTriangles
+    val waterTriangles get() = flat.waterTriangles
+    val parkTriangles get() = flat.parkTriangles
+    val gridTriangles get() = flat.gridTriangles
+    val mapTriangles get() = flat.triangleCount
     val triangleCount: Int get() = buildingTriangles + mapTriangles + pinTriangles
 }
 
@@ -57,6 +58,43 @@ data class DioramaGeometry(
     val stats: GeometryStats,
 )
 
+data class FlatGeometryStats(
+    val roadTriangles: Int,
+    val railTriangles: Int,
+    val waterTriangles: Int,
+    val parkTriangles: Int,
+    val gridTriangles: Int,
+) {
+    val triangleCount get() = roadTriangles + railTriangles + waterTriangles + parkTriangles + gridTriangles
+}
+
+internal data class FlatGeometry(
+    val roads: MeshData,
+    val rails: MeshData,
+    val water: MeshData,
+    val parks: MeshData,
+    val grid: MeshData,
+) {
+    val stats get() = FlatGeometryStats(roads.triangleCount, rails.triangleCount, water.triangleCount,
+        parks.triangleCount, grid.triangleCount)
+}
+
+internal data class RaisedGeometry(
+    val faces: List<MeshData>,
+    val edges: List<MeshData>,
+    val pins: List<PinGeometry>,
+    val pinTriangles: Int,
+    val skippedBuildings: Int,
+    val buildingsInRange: Int,
+    val drawnBuildings: Int,
+    val budgetSkippedPins: Int,
+) {
+    fun stats(flat: FlatGeometryStats, millis: Double) = GeometryStats(
+        faces.map(MeshData::triangleCount), edges.map(MeshData::triangleCount), flat, pinTriangles,
+        skippedBuildings, buildingsInRange, drawnBuildings, budgetSkippedPins, millis,
+    )
+}
+
 object DioramaGeometryBuilder {
     fun build(
         features: MapFeatures,
@@ -66,6 +104,38 @@ object DioramaGeometryBuilder {
         pinExtraTriangles: Int = 0,
     ): DioramaGeometry {
         val start = System.nanoTime()
+        val flat = buildFlat(features, view, budget)
+        val raised = buildRaised(features, pois, view, budget, pinExtraTriangles)
+        return DioramaGeometry(raised.faces, raised.edges, flat.roads, flat.rails, flat.water,
+            flat.parks, flat.grid, raised.pins, raised.stats(flat.stats, (System.nanoTime() - start) / 1_000_000.0))
+    }
+
+    internal fun buildFlat(
+        features: MapFeatures,
+        view: DioramaView,
+        budget: GeometryBudget = GeometryBudget.DEFAULT,
+    ): FlatGeometry {
+        val projection = DioramaProjection(view)
+        val search = FeatureBounds.Search(view.center, view.radiusMeters)
+        // Reserve the sparse reference grid first, then preserve land and water under dense street data.
+        val grid = grid(projection, budget.mapTriangles)
+        val water = areas(features, AreaKind.WATER, projection, search, budget.mapTriangles - grid.triangleCount)
+        val parks = areas(features, AreaKind.PARK, projection, search,
+            budget.mapTriangles - grid.triangleCount - water.triangleCount)
+        val streetBudget = budget.mapTriangles - grid.triangleCount - water.triangleCount - parks.triangleCount
+        val rails = rails(features, projection, search, streetBudget)
+        val roads = roads(features, projection, search, streetBudget - rails.triangleCount)
+        return FlatGeometry(roads, rails, water, parks, grid)
+    }
+
+    internal fun buildRaised(
+        features: MapFeatures,
+        pois: List<Poi>,
+        view: DioramaView,
+        budget: GeometryBudget = GeometryBudget.DEFAULT,
+        pinExtraTriangles: Int = 0,
+        checkActive: () -> Unit = {},
+    ): RaisedGeometry {
         val projection = DioramaProjection(view)
         val faces = List(BUILDING_RING_COUNT) { MeshBuilder() }
         val edges = List(BUILDING_RING_COUNT) { MeshBuilder(maxGroundRadius = view.tableRadius) }
@@ -73,6 +143,7 @@ object DioramaGeometryBuilder {
         var buildingBudget = budget.buildingTriangles
         val search = FeatureBounds.Search(view.center, view.radiusMeters)
         val inRange = features.buildings.mapNotNull {
+            checkActive()
             if (search.includes(it.bounds)) buildingInRange(it, projection) else null
         }
         val heightScale = heightScale(inRange, projection)
@@ -81,6 +152,7 @@ object DioramaGeometryBuilder {
         val faceOpacity = faceOpacity(buildings, projection, heightScale)
         var drawnBuildings = 0
         for (building in buildings) {
+            checkActive()
             val top = projection.tableHeight(building.height, heightScale)
             val bottom = projection.tableHeight(building.minHeight, heightScale).coerceAtMost(top)
             val verticalEdges = building.detailed && top - bottom >= 0.04
@@ -93,30 +165,12 @@ object DioramaGeometryBuilder {
             drawnBuildings++
         }
 
-        // Reserve the sparse reference grid first, then preserve land and water under dense street data.
-        val grid = grid(projection, budget.mapTriangles)
-        val water = areas(features, AreaKind.WATER, projection, search, budget.mapTriangles - grid.triangleCount)
-        val parks = areas(features, AreaKind.PARK, projection, search,
-            budget.mapTriangles - grid.triangleCount - water.triangleCount)
-        val streetBudget = budget.mapTriangles - grid.triangleCount - water.triangleCount - parks.triangleCount
-        val rails = rails(features, projection, search, streetBudget)
-        val roads = roads(features, projection, search, streetBudget - rails.triangleCount)
         val pins = PinMesher.build(pois, projection, roofHeights, budget.pinTriangles, pinExtraTriangles)
-        val buildingFaces = faces.map(MeshBuilder::build)
-        val buildingEdges = edges.map(MeshBuilder::build)
-        val stats = GeometryStats(
-            buildingFaces.map(MeshData::triangleCount),
-            buildingEdges.map(MeshData::triangleCount),
-            roads.triangleCount, rails.triangleCount, water.triangleCount, parks.triangleCount,
-            grid.triangleCount,
+        return RaisedGeometry(
+            faces.map(MeshBuilder::build), edges.map(MeshBuilder::build), pins.pins,
             pins.pins.sumOf { it.stemMesh.triangleCount + it.headMesh.triangleCount + pinExtraTriangles },
-            features.buildings.size - drawnBuildings,
-            inRange.size,
-            drawnBuildings,
-            pins.omittedCount,
-            (System.nanoTime() - start) / 1_000_000.0,
+            features.buildings.size - drawnBuildings, inRange.size, drawnBuildings, pins.omittedCount,
         )
-        return DioramaGeometry(buildingFaces, buildingEdges, roads, rails, water, parks, grid, pins.pins, stats)
     }
 
     private class BuildingOutline(val points: List<Vec2>, val edgeMask: BooleanArray? = null) {
