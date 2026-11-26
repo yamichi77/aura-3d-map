@@ -18,6 +18,7 @@ import io.github.yamichi77.aura3dmaps.app.AppState
 import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.ar.ArCardPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArConsoleRelocation
+import io.github.yamichi77.aura3dmaps.ar.ArLeaderLine
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.ArUiPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArUiState
@@ -26,9 +27,7 @@ import io.github.yamichi77.aura3dmaps.ar.placeholder
 import io.github.yamichi77.aura3dmaps.ar.ui.ArConsolePanel
 import io.github.yamichi77.aura3dmaps.ar.ui.ArConsoleTransition
 import io.github.yamichi77.aura3dmaps.ar.ui.GeospatialConsentPanel
-import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshPalette
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
-import io.github.yamichi77.aura3dmaps.diorama.geometry.mesh
 import io.github.yamichi77.aura3dmaps.diorama.scene.MeshLayerEntity
 import io.github.yamichi77.aura3dmaps.diorama.scene.pack
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
@@ -44,6 +43,14 @@ import kotlin.math.hypot
 
 internal fun Session.toActivityPose(placement: WorldUiPose): Pose =
     scene.perceptionSpace.transformPoseTo(yawPose(placement.yawDegrees, placement.position), scene.activitySpace)
+
+internal fun leaderPose(start: Vec3, direction: Vec3): Pose {
+    val yaw = Math.toDegrees(atan2(-direction.z, direction.x))
+    val rise = Math.toDegrees(atan2(direction.y, hypot(direction.x, direction.z)))
+    val rotation = Quaternion.fromAxisAngle(Vector3.Up, yaw.toFloat()) *
+        Quaternion.fromAxisAngle(Vector3(0f, 0f, 1f), rise.toFloat())
+    return Pose(start.toVector3(), rotation)
+}
 
 internal class ArWorldUi(
     private val session: Session,
@@ -104,10 +111,7 @@ internal class ArWorldUi(
             if (displayedUi.value.consentPending) TablePanelDensity(328) { GeospatialConsentPanel(ar::answerConsent) }
         }
         withFrameNanos { }
-        leader.replace(mesh {
-            val color = MeshPalette.magenta.withAlpha(0.60)
-            crossStrip(Vec3.ZERO, Vec3(1.0, 0.0, 0.0), 0.008, color, color)
-        }.pack(false))
+        leader.replace(ArLeaderLine.buildMesh().pack(useVertexColors = true))
         leader.entity.setShown(false)
     }
 
@@ -153,11 +157,7 @@ internal class ArWorldUi(
     private fun placeLeader(placement: ArCardPlacement) {
         val entity = leader.entity ?: return
         val direction = placement.leaderEnd - placement.leaderStart
-        val yaw = Math.toDegrees(atan2(-direction.z, direction.x))
-        val rise = Math.toDegrees(atan2(direction.y, hypot(direction.x, direction.z)))
-        val rotation = Quaternion.fromAxisAngle(Vector3.Up, yaw.toFloat()) *
-            Quaternion.fromAxisAngle(Vector3(0f, 0f, 1f), rise.toFloat())
-        val pose = Pose(placement.leaderStart.toVector3(), rotation)
+        val pose = leaderPose(placement.leaderStart, direction)
         entity.setPose(session.scene.perceptionSpace.transformPoseTo(pose, root))
         entity.setScale(Vector3(direction.length().toFloat(), 1f, 1f))
         leaderPlacement = placement
@@ -220,9 +220,10 @@ internal class ArWorldUi(
     private fun acceptsConsoleInput() = move == null && ar.currentMode == AppMode.AR && !ar.fast
 
     val consoleEntity: Entity? get() = console?.entity
+    val leaderEntity: Entity? get() = leader.entity
 
     val visibleEntities: Map<String, Entity>
-        get() = listOf("console" to consoleEntity, "card" to card?.entity, "leader" to leader.entity)
+        get() = listOf("console" to consoleEntity, "card" to card?.entity, "leader" to leaderEntity)
             .mapNotNull { (name, entity) -> entity?.takeIf { it.isEnabled() }?.let { name to it } }.toMap()
 
     fun dispose() {

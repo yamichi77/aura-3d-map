@@ -1,11 +1,15 @@
 package io.github.yamichi77.aura3dmaps.preview
 
+import androidx.xr.runtime.math.Vector3
 import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.ar.ArLeaderLine
 import io.github.yamichi77.aura3dmaps.ar.ArPipeline
 import io.github.yamichi77.aura3dmaps.ar.ArProjectionInput
 import io.github.yamichi77.aura3dmaps.ar.ArSafety
+import io.github.yamichi77.aura3dmaps.ar.ArUiPlacement
 import io.github.yamichi77.aura3dmaps.ar.ElevationModel
 import io.github.yamichi77.aura3dmaps.ar.GroundElevation
+import io.github.yamichi77.aura3dmaps.ar.scene.leaderPose
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.elevation.DemDecoder
 import io.github.yamichi77.aura3dmaps.data.elevation.DemTileSource
@@ -19,6 +23,7 @@ import io.github.yamichi77.aura3dmaps.data.osm.PoiAreaRepository
 import io.github.yamichi77.aura3dmaps.data.osm.PoiClassifier
 import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
+import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.heading.NorthSource
 import io.github.yamichi77.aura3dmaps.location.MotionState
@@ -34,6 +39,30 @@ import org.junit.rules.TemporaryFolder
 
 class ArPreviewTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun writesLeaderMeshPreviewAtTheSelectedCardPose() {
+        val placement = checkNotNull(ArUiPlacement.card(Vec3.ZERO, Vec3(0.0, 3.0, -13.0)))
+        val direction = placement.leaderEnd - placement.leaderStart
+        val pose = leaderPose(placement.leaderStart, direction)
+        val scale = direction.length().toFloat()
+        val end = pose.transformPoint(Vector3(scale, 0f, 0f)).toVec3()
+        assertTrue((end - placement.leaderEnd).length() < 1e-6)
+
+        val mesh = ArLeaderLine.buildMesh()
+        val positions = mesh.positions
+        for (index in positions.indices step 3) {
+            val point = pose.transformPoint(Vector3(positions[index] * scale, positions[index + 1], positions[index + 2]))
+            positions[index] = point.x
+            positions[index + 1] = point.y
+            positions[index + 2] = point.z
+        }
+        val directory = File(if (File("src/test").isDirectory) ".." else ".", "build/previews")
+        PreviewRenderer.writePng(File(directory, "ar-leader.png"),
+            listOf(PreviewRenderer.Draw(mesh)),
+            PreviewRenderer.Camera(Vec3.ZERO, Vec3(0.0, 0.0, -1.0), verticalFovDegrees = 41.0),
+            width = 1100, height = 740)
+    }
 
     @Test
     fun writesTokyoPreviewsFacingSkytreeAndTokyoTower() = runTest {

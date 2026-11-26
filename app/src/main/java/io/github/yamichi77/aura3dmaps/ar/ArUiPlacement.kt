@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.ar
 
 import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -31,10 +32,16 @@ internal object ArUiPlacement {
         val bearing = HeadingAxes.travelBearing(delta.x, delta.z)
         val pose = spherical(eye, bearing, -15.0, 1.4)
         val start = pose.above(CARD_HEIGHT_METERS / 2).position
-        val pinElevation = elevation(delta)
+        val startElevation = elevation(start - eye)
+        val pinOffset = elevation(delta) - startElevation
         // End near the diamond in the view at selection time, keeping the mesh within reach.
-        val tipElevation = pinElevation + ((elevation(start - eye) - pinElevation) / 2).coerceIn(-2.0, 2.0)
-        val end = spherical(eye, bearing, tipElevation, minOf(1.6, delta.length() * 0.9)).position
+        val tipOffset = pinOffset - (pinOffset / 2).coerceIn(-2.0, 2.0)
+        val leaderOffset = when {
+            abs(tipOffset) >= 5.0 -> tipOffset
+            pinOffset < 0.0 -> -ArLeaderLine.EXTENDED_LENGTH_DEGREES
+            else -> ArLeaderLine.EXTENDED_LENGTH_DEGREES
+        }
+        val end = spherical(eye, bearing, startElevation + leaderOffset, minOf(1.6, delta.length() * 0.9)).position
         return ArCardPlacement(pose, start, end)
     }
 

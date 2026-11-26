@@ -53,3 +53,9 @@
 - S6 の再現ログでは、HOLO 復帰時に XR ランタイムのアンカー検索が失敗し、その 3ms 後にアプリがテーブルの親を `AnchorSpace` にしたと記録されている（`build/device-check/s6/logcat.txt` の 00:09:37.106〜.109）。約6秒後の `Aura3dAr: anchor FAIL` は AR の札のアンカーを監視する別のログ。T15 では、テーブルのアンカーの状態と実際に解決できた原点を確認し、使えない場合はテーブルの配置を `ActivitySpace` に保つ。
 - ワイヤレスデバッグ経由の `pm install -r` は `Success`。起動前の `topResumedActivity` は出力されず、`ResumedActivity` がシステム UI だった。 `--es mode modeswitch` での起動は `Status: ok`。 `SPATIAL PASS` とプロセスの生存を確認し、起動から約60秒のログにアプリの例外はなかった。ログは `build/device-check/t15-20261127-002224/log.txt`。
 - `Asleep` / `xr_doff` で `Aura3dMode` の計測は始まらなかった。5段階の計測とグラス越しの表示は、装着して [受け入れ §5](acceptance.md#5-実空間ピンの東京駅デモ約5分) を実行する。
+
+## T16 AR の引き出し線（2026-11-27）
+
+- ワイヤレスデバッグで `pm install -r` は `Success`。前面がシステム UI であることを確かめてから `--ez worldUiProbe true` で一度起動し、`Status: ok`。診断は `probe END` まで進み、採取範囲にアプリの例外はなかった。
+- スカイツリーの情報カードの引き出し線は開始時・10秒後とも `enabled=true alpha=1.0`。芯の視角は 0.574°・0.585°、長さは 12.870°・13.506°。線の根元を含む11点で `position PASS`、線の根元の位置差は 0mm。ログは `build/device-check/t16-20261127-010314/log.txt`。
+- グラス越しの芯とにじみの見え方は [受け入れ §5](acceptance.md#5-実空間ピンの東京駅デモ約5分) で確認する。

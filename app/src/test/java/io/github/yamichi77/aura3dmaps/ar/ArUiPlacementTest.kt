@@ -3,6 +3,8 @@ package io.github.yamichi77.aura3dmaps.ar
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.sqrt
+import kotlin.math.tan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,6 +85,38 @@ class ArUiPlacementTest {
         assertNull(ArUiPlacement.card(eye, eye + Vec3(0.0, 1.0, 0.0)))
         assertFalse(ArUiPlacement.cardOutOfReach(Vec3(0.0, 0.0, 2.99), Vec3.ZERO))
         assertTrue(ArUiPlacement.cardOutOfReach(Vec3(0.0, 0.0, 3.0), Vec3.ZERO))
+    }
+
+    @Test
+    fun shortLeaderExtendsEightDegreesTowardPinsAboveAndBelowTheTopEdge() {
+        for ((pinElevation, expectedOffset) in listOf(-3.0 to 8.0, -12.0 to -8.0, -0.5 to null)) {
+            val target = eye + Vec3(0.0, 10.0 * tan(Math.toRadians(pinElevation)), -10.0)
+            val card = checkNotNull(ArUiPlacement.card(eye, target))
+            val start = card.leaderStart - eye
+            val end = card.leaderEnd - eye
+            assertEquals(0.0, bearing(end), 1e-9)
+            assertEquals(1.6, end.length(), 1e-9)
+            val expectedTip = expectedOffset?.let { elevation(start) + it } ?: (pinElevation - 2.0)
+            assertEquals(expectedTip, elevation(end), 1e-9)
+        }
+    }
+
+    @Test
+    fun apparentCoreWidthMeetsMinimumBetweenTheTwoStripsAtMaximumDistance() {
+        val start = Vec3(0.0, -1.6 * tan(Math.toRadians(8.0)), -1.6).let { it * (1.6 / it.length()) }
+        val end = Vec3(0.0, 0.0, -1.6)
+        val line = end - start
+        val across = Vec3(1.0, 0.0, 0.0) * ArLeaderLine.CORE_HALF_WIDTH_METERS
+        val other = line.cross(across) * (1.0 / line.length())
+        val faceOn = ArLeaderLine.measure(start, end, across, other)
+        assertEquals(8.0, faceOn.lengthDegrees, 1e-9)
+        assertEquals(Math.toDegrees(2 * atan2(ArLeaderLine.CORE_HALF_WIDTH_METERS, 1.6)), faceOn.widthDegrees, 1e-9)
+
+        val diagonal = ArLeaderLine.measure(start, end,
+            (across + other) * sqrt(0.5), (across - other) * sqrt(0.5))
+        assertEquals(faceOn.lengthDegrees, diagonal.lengthDegrees, 1e-9)
+        assertTrue("diagonal width=${diagonal.widthDegrees}", diagonal.widthDegrees >= ArLeaderLine.MIN_WIDTH_DEGREES)
+        assertTrue(diagonal.widthDegrees < faceOn.widthDegrees)
     }
 
     @Test

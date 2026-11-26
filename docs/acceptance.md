@@ -72,7 +72,7 @@
 4. **方位の印**。地平線より 2° 上の N・E・S・W と中間方位の点を見つける。頭を振っても現実の同じ方位に留まること。
 5. **判定と報告**。`Aura3dAr` の `declutter`、`lock`、`compassMarks`、`catch`、`frame intervals`、`artest done` を添える。`frame intervals` の最長間隔の目標は 100ms 以下。
 
-6. **空間固定の自己診断**。装着して正面を向き、前面が本アプリ、ランチャー、システムUIのいずれかであることを確かめて実行する。`probe BEGIN` から 10 秒の間に頭を少し動かす。操作台、スカイツリーの情報カードと引き出し線の根元、方位の印について、`Aura3dWorldUi` の `sampleMillis=0` / `10000`、`driftMeters` と `position PASS` / `FAIL` を確認する。
+6. **空間固定の自己診断**。装着して正面を向き、前面が本アプリ、ランチャー、システムUIのいずれかであることを確かめて実行する。`probe BEGIN` から 10 秒の間に頭を少し動かす。操作台、スカイツリーの情報カードと引き出し線の根元、方位の印について、`Aura3dWorldUi` の `sampleMillis=0` / `10000`、`driftMeters` と `position PASS` / `FAIL` を確認する。引き出し線の `item=leader` では有効・不透明度と両端の角度・距離を確認し、芯の太さが 0.4° 以上、長さが 8° 以上かを見る。グラス越しにカードの上辺から札の方向へ線が見えることも確かめる。
 
    ```bash
    "$ADB" shell am start -S -n io.github.yamichi77.aura3dmaps/.MainActivity --ez worldUiProbe true
