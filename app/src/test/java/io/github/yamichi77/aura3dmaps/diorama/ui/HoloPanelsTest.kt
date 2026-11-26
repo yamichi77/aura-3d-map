@@ -1,7 +1,5 @@
 package io.github.yamichi77.aura3dmaps.diorama.ui
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,7 +18,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.app.AppState
 import io.github.yamichi77.aura3dmaps.app.DataStatus
+import io.github.yamichi77.aura3dmaps.app.NorthStatus
 import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.HeightSource
@@ -28,11 +28,12 @@ import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import io.github.yamichi77.aura3dmaps.location.LocationSample
+import io.github.yamichi77.aura3dmaps.location.MotionState
+import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer
 import io.github.yamichi77.aura3dmaps.ui.hud.InfoCard
 import io.github.yamichi77.aura3dmaps.ui.hud.InfoCardActions
 import io.github.yamichi77.aura3dmaps.ui.theme.AdditiveDisplayTheme
-import java.io.File
-import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -53,26 +54,31 @@ class HoloPanelsTest {
         12.0, "09:00–17:00", "https://example.org/")
 
     @Test
-    fun consoleCallsAllSevenActionsAndShowsReadoutsAndMotion() {
+    fun consoleCallsAllActionsIncludingArAndShowsReadoutsAndMotion() {
         val actions = mutableListOf<ConsoleAction>()
-        val status = mutableStateOf(DataStatus.LINK)
-        val walking = mutableStateOf(false)
+        val state = mutableStateOf(AppState(
+            location = LocationSample(0, center.lat, center.lng, 8f),
+            data = DataStatus.LINK,
+            north = NorthStatus.Vps(3.0),
+        ))
         compose.setContent {
             AdditiveDisplayTheme {
-                Box(Modifier.size(560.dp, 80.dp).background(Color.Black).testTag("console")) {
-                    ConsolePanel(HoloViewState(center), status.value, walking.value, actions::add)
+                Box(Modifier.size(620.dp, 89.dp).background(Color.Black).testTag("console")) {
+                    ConsolePanel(HoloViewState(center), state.value, actions::add)
                 }
             }
         }
-        for (action in ConsoleAction.entries) compose.onNodeWithTag(action.label).assertIsDisplayed().performClick()
+        for (action in ConsoleAction.entries) {
+            val tag = if (action == ConsoleAction.OPEN_AR) "ar" else action.label
+            compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
+        }
         compose.runOnIdle { assertEquals(ConsoleAction.entries.toList(), actions) }
         for (label in listOf("R 300m ・ 1:750", "35.6812N 139.7671E",
-            "© OpenMapTiles © OpenStreetMap contributors", "DATA LINK…")) {
+            "© OpenMapTiles © OpenStreetMap contributors", "位置 ±8m", "方位 VPS ±3°", "DATA LINK…")) {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.runOnIdle {
-            status.value = DataStatus.OFFLINE
-            walking.value = true
+            state.value = state.value.copy(data = DataStatus.OFFLINE, motion = MotionState.WALKING)
         }
         compose.onNodeWithText("歩行中: 立ち止まって操作", substring = true).assertIsDisplayed()
         compose.onNodeWithText("OFFLINE", substring = true).assertIsDisplayed()
@@ -151,18 +157,7 @@ class HoloPanelsTest {
     }
 
     private fun SemanticsNodeInteraction.savePreview(name: String) {
-        val directory = File(if (File("src/test").isDirectory) ".." else ".", "build/previews")
-        check(directory.isDirectory || directory.mkdirs())
         val bounds = fetchSemanticsNode().boundsInWindow
-        val bitmap = compose.runOnIdle {
-            Bitmap.createBitmap(bounds.width.roundToInt(), bounds.height.roundToInt(), Bitmap.Config.ARGB_8888).apply {
-                val canvas = Canvas(this)
-                canvas.translate(-bounds.left, -bounds.top)
-                compose.activity.window.decorView.draw(canvas)
-            }
-        }
-        File(directory, "$name.png").outputStream().use {
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-        }
+        compose.runOnIdle { PreviewRenderer.savePanel(compose.activity.window.decorView, bounds, name) }
     }
 }

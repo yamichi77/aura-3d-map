@@ -57,7 +57,7 @@ internal class CatchMesh(
 
     fun update(head: Pose?, enabled: Boolean) {
         val target = layer.entity ?: return
-        val rotate = ar.hud.value.calibration is CalibrationState.Rotating
+        val rotate = ar.ui.value.calibration is CalibrationState.Rotating
         val active = head != null && enabled
         if (!active || rotate != rotating) pointers.clear()
         rotating = rotate
@@ -96,21 +96,21 @@ internal class CatchMesh(
             InputEvent.Action.CANCEL -> pointers.remove(key)
             else -> Unit
         }
-        val pick = if (pinched || BuildConfig.DEBUG) {
+        if (pinched || BuildConfig.DEBUG) {
             // InputEvent rays are in ActivitySpace; pin positions are in perception space.
             val space = scene.activitySpace.transformPoseTo(Pose.Identity, scene.perceptionSpace)
             val origin = (space.translation + space.transformVector(event.origin)).toVec3()
             val direction = space.transformVector(event.direction).toVec3()
-            pickFromHandRay(selectablePins(), origin, direction, ar.presentation.value.lockedPinId)
-        } else null
-        if (pinched) {
-            val id = pick?.pinId
-            lastSelected = if (ar.catchPinch(id)) id else null
-            pinchCount++
-        }
-        if (BuildConfig.DEBUG) {
-            Log.i("Aura3dAr", "catch action=${event.action} angleToNearest=${pick?.angleToNearest} " +
-                "selected=${lastSelected.takeIf { pinched }} pinch=$pinched")
+            val pick = pickFromHandRay(selectablePins(), origin, direction, ar.presentation.value.lockedPinId)
+            if (pinched) {
+                val id = pick.pinId
+                lastSelected = if (ar.catchPinch(id, direction)) id else null
+                pinchCount++
+            }
+            if (BuildConfig.DEBUG) {
+                Log.i("Aura3dAr", "catch action=${event.action} angleToNearest=${pick.angleToNearest} " +
+                    "selected=${lastSelected.takeIf { pinched }} pinch=$pinched")
+            }
         }
     }
 

@@ -47,7 +47,7 @@ bash scripts/device-check.sh --only platetest
 bash scripts/device-check.sh --only artest
 ```
 
-`holotest` は東京駅の形状作成・フレーム・操作を測定します。`meshprobe` は頂点色とメッシュへの入力、`platetest` は水平面と傾いた面への入力、`artest` はピンの投影・ロックオン・方位帯・入力を調べます。後者3つは装着して、スクリプトの案内に沿って操作してください。ログは `build/device-check/<日時>/log.txt` に保存します。複数の AURA を接続している場合は `ANDROID_SERIAL` で対象を指定できます。
+`holotest` は東京駅の形状作成・フレーム・操作を測定します。`meshprobe` は頂点色とメッシュへの入力、`platetest` は水平面と傾いた面への入力、`artest` はピンの投影・ロックオン・方位の印・入力を調べます。後者3つは装着して、スクリプトの案内に沿って操作してください。ログは `build/device-check/<日時>/log.txt` に保存します。複数の AURA を接続している場合は `ANDROID_SERIAL` で対象を指定できます。
 
 ## データの出典
 

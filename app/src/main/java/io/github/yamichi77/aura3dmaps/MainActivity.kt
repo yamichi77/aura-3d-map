@@ -26,11 +26,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.platform.LocalSpatialCapabilities
 import androidx.xr.runtime.Session
-import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.scene.ArSceneSession
+import io.github.yamichi77.aura3dmaps.ar.scene.runWorldNotice
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
+import io.github.yamichi77.aura3dmaps.diagnostics.FrameStats
 import io.github.yamichi77.aura3dmaps.diagnostics.PROBE_TAG
 import io.github.yamichi77.aura3dmaps.diagnostics.runMeshProbe
 import io.github.yamichi77.aura3dmaps.diagnostics.runPlateDiagnosis
@@ -41,7 +42,6 @@ import io.github.yamichi77.aura3dmaps.diorama.scene.HoloAreaSource
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloSceneSession
 import io.github.yamichi77.aura3dmaps.location.FakeLocationRepository
 import io.github.yamichi77.aura3dmaps.ui.fallback.PhoneScreen
-import io.github.yamichi77.aura3dmaps.ui.hud.SpatialHud
 import io.github.yamichi77.aura3dmaps.ui.theme.AdditiveDisplayTheme
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CancellationException
@@ -135,26 +135,11 @@ class MainActivity : ComponentActivity() {
         }
         val showNotice = noticePending && !state.hiddenForSpeed
         LaunchedEffect(showNotice, owner) {
-            if (showNotice) {
+            if (!supportsXr && showNotice) {
                 owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     delay(15_000)
                     dismissNotice()
                 }
-            }
-        }
-
-        var banner by remember { mutableStateOf<AppMode?>(null) }
-        val changeMode: (AppMode) -> Unit = { mode ->
-            val previous = controller.state.value
-            if (mode != previous.mode) {
-                controller.setMode(mode)
-                banner = mode.takeIf { it == AppMode.AR && !previous.hiddenForSpeed }
-            }
-        }
-        LaunchedEffect(banner, state.hiddenForSpeed) {
-            if (banner != null) {
-                if (!state.hiddenForSpeed) delay(2_000)
-                banner = null
             }
         }
 
@@ -184,10 +169,12 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(session, owner) {
                 owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { runSpatialScene(session, ar) }
             }
-            if (debug.mode != "platetest" || state.hiddenForSpeed || showNotice) {
-                SpatialHud(session, state, showNotice, banner, dismissNotice, changeMode, ar, controller::cycleFloorOffset)
+            LaunchedEffect(session, owner, noticePending) {
+                if (noticePending) owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    runWorldNotice(session, window.decorView, controller, dismissNotice)
+                }
             }
-        } else {
+        } else if (!supportsXr) {
             PhoneScreen(state, showNotice, dismissNotice)
         }
     }
@@ -207,7 +194,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else coroutineScope {
-                val scene = ArSceneSession(session, window.decorView, controller, ar)
+                val scene = ArSceneSession(session, window.decorView, controller, ar) { !container.settings.noticeShown }
+                if (BuildConfig.DEBUG) launch { FrameStats().observeFrames() }
                 launch { scene.run() }
                 runHoloSession(session, scene, ar)
             }
@@ -239,8 +227,8 @@ class MainActivity : ComponentActivity() {
                 },
                 onPinPlaced = { holo, id, point ->
                     if (ar != null && arScene != null && !ar.fast) {
-                        holo.realSpaceNorthMissing.value = !ar.hud.value.hasNorth
-                        if (ar.hud.value.hasNorth) arScene.placed(id, point)
+                        holo.realSpaceNorthMissing.value = !ar.ui.value.hasNorth
+                        if (ar.ui.value.hasNorth) arScene.placed(id, point)
                     }
                 },
             ).run()

@@ -10,11 +10,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.yamichi77.aura3dmaps.app.DataStatus
+import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.app.AppState
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.diorama.scene.displayCenter
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.ui.hud.HudIcon
+import io.github.yamichi77.aura3dmaps.ui.hud.ModeStatusLine
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumButton
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumLabeledButton
 import io.github.yamichi77.aura3dmaps.ui.theme.HoloPalette
@@ -24,14 +27,13 @@ import kotlin.math.roundToInt
 
 internal enum class ConsoleAction(val label: String, val clockwise: Boolean? = null) {
     ZOOM_OUT("－"), ZOOM_IN("＋"), COUNTERCLOCKWISE("⟲", false), CLOCKWISE("⟳", true),
-    NORTH("北"), CURRENT_LOCATION("現在地"), RECALL("呼び戻す"),
+    NORTH("北"), CURRENT_LOCATION("現在地"), RECALL("呼び戻す"), OPEN_AR("AR"),
 }
 
 @Composable
 internal fun ConsolePanel(
     view: HoloViewState?,
-    data: DataStatus,
-    walking: Boolean,
+    state: AppState,
     onAction: (ConsoleAction) -> Unit,
     realSpaceNorthMissing: Boolean = false,
 ) {
@@ -40,6 +42,7 @@ internal fun ConsolePanel(
             when (action) {
                 ConsoleAction.CURRENT_LOCATION -> QuantumLabeledButton(action.label, HudIcon.LOCATION) { onAction(action) }
                 ConsoleAction.RECALL -> QuantumLabeledButton(action.label, HudIcon.RECALL) { onAction(action) }
+                ConsoleAction.OPEN_AR -> QuantumButton(AppMode.AR, selected = true) { onAction(action) }
                 else -> QuantumButton(action.label, action.clockwise) { onAction(action) }
             }
         }
@@ -51,16 +54,8 @@ internal fun ConsolePanel(
             }
             Text("© OpenMapTiles © OpenStreetMap contributors",
                 color = HoloPalette.teal, fontSize = 12.sp, lineHeight = 12.sp, letterSpacing = 0.sp)
-            val status = listOfNotNull(
-                "歩行中: 立ち止まって操作".takeIf { walking },
-                when (data) {
-                    DataStatus.LINK -> "DATA LINK…"
-                    DataStatus.OFFLINE -> "OFFLINE"
-                    DataStatus.OK -> null
-                },
-                "NO FIX".takeIf { view?.noFix == true },
-            )
-            if (status.isNotEmpty()) Text(status.joinToString(" ・ "), color = HoloPalette.amber,
+            ModeStatusLine(state, compact = true)
+            if (state.motion == MotionState.WALKING) Text("歩行中: 立ち止まって操作", color = HoloPalette.amber,
                 fontSize = 12.sp, lineHeight = 12.sp)
             if (realSpaceNorthMissing) Text("実空間ピン: 方位未設定", color = HoloPalette.amber,
                 fontSize = 12.sp, lineHeight = 12.sp)

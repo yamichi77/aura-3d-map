@@ -1,12 +1,15 @@
 package io.github.yamichi77.aura3dmaps.diagnostics
 
 import android.util.Log
+import androidx.xr.scenecore.Space
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.ArPipeline
 import io.github.yamichi77.aura3dmaps.ar.LockOn
 import io.github.yamichi77.aura3dmaps.ar.PinDeclutter
 import io.github.yamichi77.aura3dmaps.ar.relativeBearing
 import io.github.yamichi77.aura3dmaps.ar.scene.CatchMesh
+import io.github.yamichi77.aura3dmaps.ar.scene.CompassMarkLayer
+import io.github.yamichi77.aura3dmaps.ar.CompassMark
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
 import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
@@ -26,7 +29,9 @@ import kotlin.math.abs
 
 private const val TAG = "Aura3dAr"
 
-internal suspend fun runArDiagnosis(ar: ArSession, catch: CatchMesh, pinLayerReady: () -> Boolean) = coroutineScope {
+internal suspend fun runArDiagnosis(
+    ar: ArSession, catch: CatchMesh, compassMarks: CompassMarkLayer, pinLayerReady: () -> Boolean,
+) = coroutineScope {
     var pass = 0
     var fail = 0
     fun check(name: String, ok: Boolean, fields: String) {
@@ -85,6 +90,8 @@ internal suspend fun runArDiagnosis(ar: ArSession, catch: CatchMesh, pinLayerRea
                     "labels=${labels.size} dots=${dots.size} projected=${frame.placements.size}")
                 Log.i(TAG, "artest BEGIN 今から最長20秒、札を正面に捉え、括弧が出る位置で頭を止めてください")
                 val initialLock = withTimeoutOrNull(20_000) { ar.presentation.first { it.lockedPinId != null } }?.lockedPinId
+                fun markPositions() = compassMarks.visibleEntities.mapValues { (_, mark) -> mark.getPose(Space.ACTIVITY).translation }
+                val initialMarks = markPositions()
                 val compass = ArCompassTurn(ar.latestTrackedHead()?.yawDegrees)
                 Log.i(TAG, "artest BEGIN 今から20秒、頭を右に約90°向けて、その向きで止めてください。before=${compass.before?.fmt()}")
                 withTimeoutOrNull(20_000) {
@@ -94,8 +101,12 @@ internal suspend fun runArDiagnosis(ar: ArSession, catch: CatchMesh, pinLayerRea
                 }
                 val turn = compass.peakTurn
                 val turnedRight = turn != null && turn in 75.0..105.0
-                check("compass", turnedRight, "before=${compass.before?.fmt()} after=${compass.after?.fmt()} " +
-                    "turn=${turn?.fmt()} samples=${compass.samples}")
+                val afterMarks = markPositions()
+                val drift = initialMarks.mapNotNull { (name, start) -> afterMarks[name]?.let { (it - start).length } }
+                val maximumDrift = drift.maxOrNull()
+                check("compassMarks", turnedRight && drift.size == CompassMark.all.size &&
+                    maximumDrift != null && maximumDrift <= WORLD_UI_TOLERANCE_METERS,
+                    "marks=${drift.size} maxDriftMeters=$maximumDrift turn=${turn?.fmt()} samples=${compass.samples}")
                 val afterLock = ar.presentation.value.lockedPinId
                 check("lockOn", initialLock != null && turnedRight && initialLock != afterLock,
                     "beforeLock=$initialLock afterLock=$afterLock turn=${turn?.fmt()}")

@@ -1,6 +1,5 @@
 package io.github.yamichi77.aura3dmaps.ar.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,8 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +44,7 @@ internal fun CalibrationPanel(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
                     for (candidate in candidates) Column(Modifier.width(98.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-QuantumLabeledButton(candidate.poi.name, HudIcon.COMPASS, maxLines = 2) { onAim(candidate) }
+                        QuantumLabeledButton(candidate.poi.name, HudIcon.COMPASS, maxLines = 2) { onAim(candidate) }
                         val direction = if (hasNorth) {
                             val labels = listOf("北", "北東", "東", "南東", "南", "南西", "西", "北西")
                             labels[(candidate.bearingDegrees / 45).roundToInt() % labels.size] + " "
@@ -62,7 +59,7 @@ QuantumLabeledButton(candidate.poi.name, HudIcon.COMPASS, maxLines = 2) { onAim(
                 }
             }
             is CalibrationState.Aiming -> {
-                Instruction("${state.target.poi.name} を照準に合わせて、どこかをつまむ")
+                Instruction("${state.target.poi.name} を手で指して、つまんでください")
                 Action("やめる", onCancel)
             }
             is CalibrationState.Rotating -> {
@@ -75,19 +72,6 @@ QuantumLabeledButton(candidate.poi.name, HudIcon.COMPASS, maxLines = 2) { onAim(
             is CalibrationState.Complete -> Instruction("方位を合わせました")
             CalibrationState.Closed -> Unit
         }
-    }
-}
-
-@Composable
-internal fun CalibrationReticle(onPinch: () -> Unit) {
-    Canvas(Modifier.fillMaxSize().hudClick("ar_reticle", onPinch)) {
-        val radius = size.minDimension / 2 - 1.dp.toPx()
-        val stroke = 1.dp.toPx()
-        val color = HoloPalette.magenta
-        drawCircle(color, radius, style = Stroke(stroke))
-        val arm = radius * 0.44f
-        drawLine(color, center - Offset(arm, 0f), center + Offset(arm, 0f), stroke)
-        drawLine(color, center - Offset(0f, arm), center + Offset(0f, arm), stroke)
     }
 }
 

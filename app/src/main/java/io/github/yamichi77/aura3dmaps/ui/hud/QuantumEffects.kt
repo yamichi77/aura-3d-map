@@ -36,9 +36,11 @@ internal data class QuantumParticleStyle(val radiusDp: Float, val alpha: Float)
 internal fun quantumParticleStyle(fraction: Float, radiusDp: Float): QuantumParticleStyle? =
     if (fraction in 0f..<1f) QuantumParticleStyle(radiusDp * 0.65f * 1.5f, 1f) else null
 
-internal fun DrawScope.drawQuantumParticles(particles: List<QuantumParticle>, fraction: Float, radius: Float) {
+internal fun DrawScope.drawQuantumParticles(
+    particles: List<QuantumParticle>, fraction: Float, radius: Float, outgoing: Boolean = false,
+) {
     if (fraction !in 0f..<1f) return
-    val frame = quantumTransitionFrame(fraction)
+    val frame = quantumTransitionFrame(fraction, outgoing)
     for ((index, particle) in particles.withIndex()) {
         val style = quantumParticleStyle(fraction, particle.radiusDp) ?: continue
         val color = when {

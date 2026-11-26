@@ -1,7 +1,6 @@
 package io.github.yamichi77.aura3dmaps.ar
 
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
-import io.github.yamichi77.aura3dmaps.heading.ManualAlignment
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import org.junit.Assert.assertEquals
@@ -95,30 +94,6 @@ class ArPresentationModelTest {
         }
         val stopped = ArSafety.filter(pins, MotionState.STOPPED, true, north, origin, -90.0)
         assertTrue(stopped.visible.all { it.showLabel && it.opacity == 1f })
-    }
-
-    @Test
-    fun compassWrapsAtNorthCountsEdgesAndMovesWhenTheOffsetRotates() {
-        val landmark = placement("landmark", 14.0)
-        val left = placement("left", 331.0)
-        val right = placement("right", 29.0)
-        val edge = placement("edge", 28.0)
-        val pins = listOf(landmark, left, right, edge)
-        val band = CompassBandModel.layout(0.0, north, pins)
-        assertEquals(listOf(345, 0, 15), band.ticks.map { it.bearingDegrees })
-        assertEquals(CompassTick(0, 0.0, "N"), band.ticks[1])
-        assertEquals(listOf(CompassPin(landmark, 0.5), CompassPin(edge, 1.0)), band.pins)
-        assertEquals(1, band.offscreenLeft)
-        assertEquals(1, band.offscreenRight)
-
-        val rotated = ManualAlignment().rotate(north, 10.0)
-        val shifted = CompassBandModel.layout(0.0, rotated, pins)
-        assertEquals(24.0 / 28.0, shifted.pins.single { it.placement == landmark }.position, 1e-12)
-        assertEquals(10.0 / 28.0, shifted.ticks.single { it.label == "N" }.position, 1e-12)
-        assertEquals(0, shifted.offscreenLeft)
-        assertEquals(2, shifted.offscreenRight)
-        assertEquals("E", CompassBandModel.layout(-90.0, north, pins).ticks.single { it.position == 0.0 }.label)
-        assertEquals(CompassBand(), CompassBandModel.layout(0.0, null, pins))
     }
 
     @Test

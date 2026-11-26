@@ -1,10 +1,7 @@
 package io.github.yamichi77.aura3dmaps.ui.hud
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,41 +22,7 @@ internal const val FastMessage = "高速移動中のため非表示"
 internal const val SafetyMessage = "歩きながら使うときは周りを優先してください。自転車や運転中は使えません"
 
 @Composable
-internal fun ModeDock(
-    state: AppState,
-    showNotice: Boolean,
-    onDismissNotice: () -> Unit,
-    onModeChange: (AppMode) -> Unit,
-    modifier: Modifier = Modifier,
-    onCalibration: () -> Unit = {},
-    onCycleFloor: () -> Unit = {},
-) {
-    Column(
-        modifier = modifier.padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-    ) {
-        when {
-            state.hiddenForSpeed -> SafetyText(FastMessage)
-            showNotice -> SafetyText(SafetyMessage, Modifier.hudClick("safety_notice", onDismissNotice).padding(4.dp))
-            else -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (mode in AppMode.entries) {
-                        QuantumButton(mode, selected = mode == state.mode, onClick = { onModeChange(mode) })
-                    }
-                    if (state.mode == AppMode.AR) {
-                        QuantumLabeledButton("方位合わせ", HudIcon.COMPASS, onClick = onCalibration)
-                        QuantumLabeledButton("床 +${state.floorOffsetMeters}m", HudIcon.FLOOR, onClick = onCycleFloor)
-                    }
-                }
-                ModeStatusLine(state)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ModeStatusLine(state: AppState) {
+internal fun ModeStatusLine(state: AppState, compact: Boolean = false) {
     val accuracy = state.accuracyMeters
     val location = when {
         state.mode == AppMode.HOLO && state.holoNoFix -> "NO FIX"
@@ -78,14 +41,15 @@ internal fun ModeStatusLine(state: AppState) {
         DataStatus.LINK -> "DATA LINK…"
         DataStatus.OFFLINE -> "OFFLINE"
     }
-    val textSize = with(LocalDensity.current) { 14.dp.toSp() }
+    val textSize = with(LocalDensity.current) { (if (compact) 12.dp else 14.dp).toSp() }
     FlowRow(
         modifier = Modifier.testTag("mode_status"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = if (compact) Arrangement.spacedBy(4.dp)
+            else Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         val altitude = if (state.mode == AppMode.AR) "高度 ${state.elevationStatus ?: "不明"}" else null
-        for (label in listOfNotNull(location, north, data, altitude)) {
-            Text(label, color = HoloPalette.teal, fontSize = textSize, fontWeight = FontWeight.Medium)
+        for (label in listOfNotNull(location, north, altitude, data)) {
+            Text(label, color = HoloPalette.teal, fontSize = textSize, lineHeight = textSize, fontWeight = FontWeight.Medium)
         }
     }
 }

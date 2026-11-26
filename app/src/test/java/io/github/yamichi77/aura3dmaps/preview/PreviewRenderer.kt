@@ -21,6 +21,20 @@ import kotlin.math.roundToInt
 import kotlin.math.tan
 
 object PreviewRenderer {
+    internal fun savePanel(view: android.view.View, bounds: androidx.compose.ui.geometry.Rect, name: String) {
+        val directory = File(if (File("src/test").isDirectory) ".." else ".", "build/previews")
+        check(directory.isDirectory || directory.mkdirs())
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            bounds.width.roundToInt(), bounds.height.roundToInt(), android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.translate(-bounds.left, -bounds.top)
+        view.draw(canvas)
+        File(directory, "$name.png").outputStream().use {
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
     data class Camera(
         val eye: Vec3,
         val target: Vec3 = Vec3.ZERO,

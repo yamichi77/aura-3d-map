@@ -34,7 +34,6 @@ import io.github.yamichi77.aura3dmaps.diorama.ui.HoloCardPanel
 import io.github.yamichi77.aura3dmaps.diorama.ui.PinLabelPanel
 import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanel
 import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanelDensity
-import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.ui.hud.InfoCardActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -81,8 +80,8 @@ internal class HoloInteraction(
         withFrameNanos { }
         console = TablePanel(session, root, "Holo console", 0.56f, 0.08f,
             Pose(Vector3(0f, 0.02f, 0.47f), Quaternion.fromAxisAngle(Vector3.Right, -40f)), owners) {
-            TablePanelDensity(560) {
-                ConsolePanel(consoleView.value, appState.value.data, appState.value.motion == MotionState.WALKING,
+            TablePanelDensity(620) {
+                ConsolePanel(consoleView.value, appState.value,
                     ::applyConsoleAction, holo.realSpaceNorthMissing.collectAsState().value)
             }
         }
@@ -276,6 +275,7 @@ internal class HoloInteraction(
             ConsoleAction.CLOCKWISE -> holo.rotate(clockwise = true)
             ConsoleAction.NORTH -> holo.north()
             ConsoleAction.CURRENT_LOCATION -> holo.currentLocation(app.state.value.position)
+            ConsoleAction.OPEN_AR -> app.setMode(AppMode.AR)
             ConsoleAction.RECALL -> {
                 if (recall?.isActive != true) recall = scope.launch { scene.recenter() }
             }

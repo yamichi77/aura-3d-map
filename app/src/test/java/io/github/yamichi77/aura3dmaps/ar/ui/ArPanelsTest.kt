@@ -1,27 +1,39 @@
 package io.github.yamichi77.aura3dmaps.ar.ui
 
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.yamichi77.aura3dmaps.app.AppMode
+import io.github.yamichi77.aura3dmaps.app.AppSettings
+import io.github.yamichi77.aura3dmaps.app.DataStatus
+import io.github.yamichi77.aura3dmaps.app.ModeController
+import io.github.yamichi77.aura3dmaps.app.NorthStatus
 import io.github.yamichi77.aura3dmaps.ar.ArPinColor
 import io.github.yamichi77.aura3dmaps.ar.ArPinStyle
 import io.github.yamichi77.aura3dmaps.ar.ArPinVisual
 import io.github.yamichi77.aura3dmaps.ar.CalibrationCandidate
 import io.github.yamichi77.aura3dmaps.ar.CalibrationFlow
 import io.github.yamichi77.aura3dmaps.ar.CalibrationState
-import io.github.yamichi77.aura3dmaps.ar.CompassBand
 import io.github.yamichi77.aura3dmaps.ar.placement
 import io.github.yamichi77.aura3dmaps.ar.scene.PinBillboardPanel
 import io.github.yamichi77.aura3dmaps.ar.testPoi
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
+import io.github.yamichi77.aura3dmaps.location.LocationSample
+import io.github.yamichi77.aura3dmaps.location.MotionState
+import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer
 import io.github.yamichi77.aura3dmaps.ui.theme.AdditiveDisplayTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -34,7 +46,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "w400dp-h400dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ArPanelsTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun billboardShowsDistanceHeightUncertaintyAndLockAndHidesWalkingLabel() {
@@ -79,7 +91,7 @@ class ArPanelsTest {
         compose.onNodeWithText("方向の目安なし").assertIsDisplayed()
         compose.onNodeWithText("250 m").assertIsDisplayed()
         compose.onNodeWithTag("東京駅").performClick()
-        compose.onNodeWithText("東京駅 を照準に合わせて、どこかをつまむ").assertIsDisplayed()
+        compose.onNodeWithText("東京駅 を手で指して、つまんでください").assertIsDisplayed()
         compose.onNodeWithTag("やめる").performClick()
         compose.runOnIdle { update(flow::open) }
         compose.onNodeWithTag("回して合わせる").performClick()
@@ -102,11 +114,47 @@ class ArPanelsTest {
     }
 
     @Test
-    fun missingNorthCompassShowsItsMessageWithoutTicks() {
+    fun consoleShowsLiveStatusAndHandlesCalibrationFloorCycleAndHolo() {
+        val settings = AppSettings(ApplicationProvider.getApplicationContext())
+        val controller = ModeController(settings, startMode = AppMode.AR)
+        controller.updateLocation(LocationSample(0, 35.6812, 139.7671, 8f), MotionState.STOPPED)
+        controller.updateDataStatus(DataStatus.OK)
+        controller.updateElevationStatus("DEM")
+        var calibration = 0
+        val state = mutableStateOf(controller.state.value)
         compose.setContent {
-            AdditiveDisplayTheme { Box(Modifier.size(360.dp, 55.dp)) { CompassBand(CompassBand(), emptyMap()) } }
+            AdditiveDisplayTheme {
+                Box(Modifier.size(390.dp, 142.dp).background(Color.Black).testTag("ar_console")) {
+                    ArConsolePanel(state.value,
+                        onHolo = { controller.setMode(AppMode.HOLO) },
+                        onCalibration = { calibration++ },
+                        onCycleFloor = {
+                            controller.cycleFloorOffset()
+                            state.value = controller.state.value
+                        })
+                }
+            }
         }
-        compose.onNodeWithText("方位未設定").assertIsDisplayed()
-        compose.onNodeWithText("N").assertDoesNotExist()
+        for (label in listOf("位置 ±8m", "方位 未設定", "高度 DEM", "DATA OK")) {
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        compose.onNodeWithTag("方位合わせ").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            controller.updateNorth(NorthStatus.Walking(9.0))
+            state.value = controller.state.value
+        }
+        compose.onNodeWithText("方位 歩行 ±9°").assertIsDisplayed()
+        for (offset in listOf(0, 5, 10, 20, 50)) {
+            compose.onNodeWithTag("床 +${offset}m").assertIsDisplayed().performClick()
+        }
+        compose.onNodeWithTag("床 +0m").assertIsDisplayed()
+        val bounds = compose.onNodeWithTag("ar_console").fetchSemanticsNode().boundsInWindow
+        compose.runOnIdle { PreviewRenderer.savePanel(compose.activity.window.decorView, bounds, "ar-console") }
+        compose.onNodeWithTag("holo").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, calibration)
+            assertEquals(AppMode.HOLO, settings.lastMode)
+            assertEquals(0, settings.floorOffsetMeters)
+        }
     }
 }

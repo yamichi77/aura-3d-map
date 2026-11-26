@@ -40,3 +40,9 @@
 - 修正前の装着時の `holotest` では、100mずつの4回の移動で形状生成 143.03〜170.92ms、SceneCore への受け渡し処理の合計 169.61〜179.58ms、フレームの最大間隔 69.44〜69.45ms だった（`build/device-check/20261126-212055-413/log.txt`）。
 - 修正版をワイヤレスデバッグ経由でインストールした。前面は起動直前にシステムUIで、起動結果は `Status: ok`、`Aura3d` は `SPATIAL PASS`。非装着（`Asleep` / `xr_doff`）の約2分間でアプリのプロセスは生存し、`AndroidRuntime` の例外と診断の `step=` / `done` は出なかった（`build/device-check/t10-holotest/`）。
 - 透明なピンの当たり判定と水平な入力面の優先順位、ホバー表示、修正後の4回のフレーム間隔は、装着して [受け入れ §4](acceptance.md#4-ホロテーブルの東京駅デモ約5分) で確認する。`firstBuildingsMs` は建物の受け渡し後に次のフレームを取得した時点の値。
+
+## T14 空間固定 UI の起動と座標の計測（2026-11-27）
+
+- ワイヤレスデバッグで `Android XR Puck` に APK をインストールし、前面がシステム UI であることを確認してから `--ez worldUiProbe true` で一度起動した。`pm install -r` は `Success`、`am start -W` は `Status: ok`。Full Space で `SPATIAL PASS` から `probe END` まで進み、採取範囲にアプリの例外はなかった。
+- 東京駅デモで、AR の操作台、スカイツリーの情報カード、方位合わせのパネル、8つの方位の印を計測した。開始時と10秒後に取得した頭の位置・回転の差は約 1.6cm・3.8°。11点すべてで `ActivitySpace` の位置の差が 0mm（許容 10mm）だった。ログは `build/device-check/t14-20261127-000441/log.txt`。
+- グラス越しの見え方、手で実物を指してつまむ入力、歩いて離れたときの操作台の置き直しとトラベルモードでの動作は、[受け入れ §5〜§6](acceptance.md#5-実空間ピンの東京駅デモ約5分) で確認する。

@@ -17,7 +17,7 @@ internal data class DebugLaunchOptions(
     val holoRotation: Double = 0.0,
     val useVertexColors: Boolean = true,
     val platePitch: PlatePitch = PlatePitch.FLAT,
-    val hudPanelProbe: Boolean = false,
+    val worldUiProbe: Boolean = false,
 ) {
     fun tokyoSample() = LocationSample(
         elapsedRealtimeMillis = SystemClock.elapsedRealtime(),
@@ -33,13 +33,14 @@ internal data class DebugLaunchOptions(
             val mode = intent.getStringExtra("mode")
             val demo = intent.getStringExtra("demo")
             val start = intent.getStringExtra("startMode")
-            val hudPanelProbe = intent.getBooleanExtra("hudPanelProbe", false)
-            Log.i("Aura3d", "mode=$mode demo=$demo startMode=$start")
+            val worldUiProbe = intent.getBooleanExtra("worldUiProbe", false)
+            val probe = if (worldUiProbe) " worldUiProbe=true" else ""
+            Log.i("Aura3d", "mode=$mode demo=$demo startMode=$start$probe")
             return DebugLaunchOptions(
                 mode,
-                demo == "tokyo" || mode == "artest" || hudPanelProbe,
+                demo == "tokyo" || mode == "artest" || worldUiProbe,
                 when {
-                    mode == "artest" || start == "ar" || hudPanelProbe -> AppMode.AR
+                    mode == "artest" || start == "ar" || worldUiProbe -> AppMode.AR
                     start == "holo" -> AppMode.HOLO
                     else -> null
                 },
@@ -47,7 +48,7 @@ internal data class DebugLaunchOptions(
                 intent.getFloatExtra("holoRotation", 0f).takeIf(Float::isFinite)?.toDouble() ?: 0.0,
                 intent.getBooleanExtra("vertexColors", true),
                 if (intent.getStringExtra("platePitch") == "tilted") PlatePitch.TILTED else PlatePitch.FLAT,
-                hudPanelProbe,
+                worldUiProbe,
             )
         }
     }
