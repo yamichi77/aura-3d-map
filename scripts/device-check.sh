@@ -67,12 +67,18 @@ adb_retry() {
 check_device() {
     local devices model
     local -a serials
-    devices=$("$adb" devices -l | tr -d '\r') || return 1
-    mapfile -t serials < <(awk -v serial="${ANDROID_SERIAL:-}" '
-        $2 == "device" && (serial != "" ? $1 == serial : $0 ~ /[[:space:]]model:Android_XR_Puck([[:space:]]|$)/) {
-            print $1
-        }
+    # `adb devices` separates the serial and state with a tab. Wireless serials can contain spaces,
+    # e.g. "adb-<serial>-xxxx (2)._adb-tls-connect._tcp", so do not split on spaces.
+    devices=$("$adb" devices | tr -d '\r') || return 1
+    local -a candidates=()
+    mapfile -t candidates < <(awk -F '\t' -v serial="${ANDROID_SERIAL:-}" '
+        $2 == "device" && (serial == "" || $1 == serial) { print $1 }
     ' <<< "$devices")
+    local candidate
+    for candidate in "${candidates[@]}"; do
+        [[ $("$adb" -s "$candidate" shell getprop ro.product.model 2>/dev/null | tr -d '\r') == 'Android XR Puck' ]] &&
+            serials+=("$candidate")
+    done
     if (( ${#serials[@]} != 1 )); then
         printf '%s\n' "$devices"
         "$adb" mdns services || true
