@@ -6,6 +6,7 @@ import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.RoadClass
 import io.github.yamichi77.aura3dmaps.geo.Enu
+import io.github.yamichi77.aura3dmaps.geo.FeatureBounds
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -62,6 +63,7 @@ object DioramaGeometryBuilder {
         pois: List<Poi>,
         view: DioramaView,
         budget: GeometryBudget = GeometryBudget.DEFAULT,
+        pinExtraTriangles: Int = 0,
     ): DioramaGeometry {
         val start = System.nanoTime()
         val projection = DioramaProjection(view)
@@ -69,7 +71,10 @@ object DioramaGeometryBuilder {
         val edges = List(BUILDING_RING_COUNT) { MeshBuilder(maxGroundRadius = view.tableRadius) }
         val roofHeights = mutableMapOf<Long, Double>()
         var buildingBudget = budget.buildingTriangles
-        val inRange = features.buildings.mapNotNull { buildingInRange(it, projection) }
+        val search = FeatureBounds.Search(view.center, view.radiusMeters)
+        val inRange = features.buildings.mapNotNull {
+            if (search.includes(it.bounds)) buildingInRange(it, projection) else null
+        }
         val heightScale = heightScale(inRange, projection)
         val buildings = inRange.filter { view.radiusMeters < 600 || it.originalArea >= 20 }
             .sortedWith(compareByDescending<Building> { it.score }.thenBy { it.id })
@@ -90,13 +95,13 @@ object DioramaGeometryBuilder {
 
         // Reserve the sparse reference grid first, then preserve land and water under dense street data.
         val grid = grid(projection, budget.mapTriangles)
-        val water = areas(features, AreaKind.WATER, projection, budget.mapTriangles - grid.triangleCount)
-        val parks = areas(features, AreaKind.PARK, projection,
+        val water = areas(features, AreaKind.WATER, projection, search, budget.mapTriangles - grid.triangleCount)
+        val parks = areas(features, AreaKind.PARK, projection, search,
             budget.mapTriangles - grid.triangleCount - water.triangleCount)
         val streetBudget = budget.mapTriangles - grid.triangleCount - water.triangleCount - parks.triangleCount
-        val rails = rails(features, projection, streetBudget)
-        val roads = roads(features, projection, streetBudget - rails.triangleCount)
-        val pins = PinMesher.build(pois, projection, roofHeights, budget.pinTriangles)
+        val rails = rails(features, projection, search, streetBudget)
+        val roads = roads(features, projection, search, streetBudget - rails.triangleCount)
+        val pins = PinMesher.build(pois, projection, roofHeights, budget.pinTriangles, pinExtraTriangles)
         val buildingFaces = faces.map(MeshBuilder::build)
         val buildingEdges = edges.map(MeshBuilder::build)
         val stats = GeometryStats(
@@ -104,7 +109,7 @@ object DioramaGeometryBuilder {
             buildingEdges.map(MeshData::triangleCount),
             roads.triangleCount, rails.triangleCount, water.triangleCount, parks.triangleCount,
             grid.triangleCount,
-            pins.pins.sumOf { it.stemMesh.triangleCount + it.headMesh.triangleCount },
+            pins.pins.sumOf { it.stemMesh.triangleCount + it.headMesh.triangleCount + pinExtraTriangles },
             features.buildings.size - drawnBuildings,
             inRange.size,
             drawnBuildings,
@@ -247,13 +252,13 @@ object DioramaGeometryBuilder {
     }
 
     private fun areas(
-        features: MapFeatures, kind: AreaKind, projection: DioramaProjection, limit: Int,
+        features: MapFeatures, kind: AreaKind, projection: DioramaProjection, search: FeatureBounds.Search, limit: Int,
     ): MeshData {
         val builder = MeshBuilder(limit, projection.view.tableRadius)
         val water = kind == AreaKind.WATER
         val color = if (water) MeshPalette.water else MeshPalette.green
         for (area in features.areas) {
-            if (area.kind != kind) continue
+            if (area.kind != kind || !search.includes(area.bounds)) continue
             val outline = PolygonMath.removeDuplicates(area.outline.map(projection::mapPoint))
             val polygons = tableOutlines(outline, projection)
             if (!builder.fits(polygons.sumOf { it.size * 3 - 2 })) continue
@@ -265,7 +270,9 @@ object DioramaGeometryBuilder {
         return builder.build()
     }
 
-    private fun roads(features: MapFeatures, projection: DioramaProjection, limit: Int): MeshData {
+    private fun roads(
+        features: MapFeatures, projection: DioramaProjection, search: FeatureBounds.Search, limit: Int,
+    ): MeshData {
         val builder = MeshBuilder(limit, projection.view.tableRadius)
         for (kind in RoadClass.entries) {
             if (kind == RoadClass.PATH && projection.view.radiusMeters >= 600) continue
@@ -277,7 +284,7 @@ object DioramaGeometryBuilder {
             val color = MeshPalette.cyan.withAlpha(alpha)
             for (road in features.roads) {
                 if (!builder.fits(2)) break
-                if (road.roadClass != kind) continue
+                if (road.roadClass != kind || !search.includes(road.bounds)) continue
                 val points = road.points.map(projection::mapPoint)
                 for (run in PolygonMath.clipPolylineToCircle(points, projection.view.radiusMeters)) {
                     builder.groundStrip(run.map { it * projection.scale }, 0.0005, width, color)
@@ -287,11 +294,14 @@ object DioramaGeometryBuilder {
         return builder.build()
     }
 
-    private fun rails(features: MapFeatures, projection: DioramaProjection, limit: Int): MeshData {
+    private fun rails(
+        features: MapFeatures, projection: DioramaProjection, search: FeatureBounds.Search, limit: Int,
+    ): MeshData {
         val builder = MeshBuilder(limit, projection.view.tableRadius)
         val color = MeshPalette.amber.withAlpha(0.45)
         for (rail in features.rails) {
             if (!builder.fits(2)) break
+            if (!search.includes(rail.bounds)) continue
             val points = rail.points.map(projection::mapPoint)
             for (run in PolygonMath.clipPolylineToCircle(points, projection.view.radiusMeters)) {
                 builder.dashedStrip(run.map { it * projection.scale }, 0.00075, 0.0016, color, 0.006, 0.004)

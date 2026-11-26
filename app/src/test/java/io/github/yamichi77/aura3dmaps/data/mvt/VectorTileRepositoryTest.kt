@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +112,25 @@ class VectorTileRepositoryTest {
         repo.tile(keys[1], demo = true)
         assertEquals(8, reads.size)
         assertTrue(reads.last().endsWith(vectorTilePath(keys[1])))
+    }
+
+    @Test
+    fun reusesDecodedFeaturesForOverlappingAreasAndOnlyReadsNewTiles() = runBlocking {
+        val reads = mutableListOf<String>()
+        val repo = VectorTileRepository(temporary.root, "test", demoDataset = DemoDataset {
+            reads += it
+            tile.inputStream()
+        })
+        val shared = key.copy(x = key.x + 1)
+        val entering = key.copy(x = key.x + 2)
+        repo.tile(key, demo = true)
+        val decoded = repo.tile(shared, demo = true).features
+        val cached = repo.cachedTiles(listOf(shared, entering), demo = true)
+        assertEquals(setOf(shared), cached.keys)
+        assertSame(decoded, cached.getValue(shared).features)
+        assertSame(decoded, repo.tile(shared, demo = true).features)
+        repo.tile(entering, demo = true)
+        assertEquals(listOf(key, shared, entering).map { "${DemoDataset.TOKYO_DIRECTORY}/${vectorTilePath(it)}" }, reads)
     }
 
     @Test

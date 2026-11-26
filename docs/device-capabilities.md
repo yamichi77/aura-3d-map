@@ -33,3 +33,10 @@
 | `artest` | `mode=artest demo=tokyo`、`SPATIAL PASS`。POI 件数・札・ロックオンのログは未出力 | `build/device-check/20261126-211133-2720/log.txt` |
 
 3 診断とも待機時間内に当該アプリの `AndroidRuntime` 例外は出なかった。スクリプトは各診断の `done` が出ないため、`holotest` を含め終了コード 1 を返した。最終 APK でも 3 診断を起動し、それぞれ `SPATIAL PASS` とプロセスの生存を確認した（`build/device-check/t9-layout-probe/final-launches.txt`）。
+
+## T10 ピンへの入力と地図の移動（2026-11-26）
+
+- 修正前の装着時の `meshprobe` で、`MeshEntity` の `InteractableComponent` に `HOVER_ENTER` / `HOVER_MOVE` / `HOVER_EXIT` と `DOWN` / `MOVE` / `UP` が届いた。手のレイの原点と向きも記録された（`build/device-check/20261126-212617-490/log.txt`）。
+- 修正前の装着時の `holotest` では、100mずつの4回の移動で形状生成 143.03〜170.92ms、SceneCore への受け渡し処理の合計 169.61〜179.58ms、フレームの最大間隔 69.44〜69.45ms だった（`build/device-check/20261126-212055-413/log.txt`）。
+- 修正版をワイヤレスデバッグ経由でインストールした。前面は起動直前にシステムUIで、起動結果は `Status: ok`、`Aura3d` は `SPATIAL PASS`。非装着（`Asleep` / `xr_doff`）の約2分間でアプリのプロセスは生存し、`AndroidRuntime` の例外と診断の `step=` / `done` は出なかった（`build/device-check/t10-holotest/`）。
+- 透明なピンの当たり判定と水平な入力面の優先順位、ホバー表示、修正後の4回のフレーム間隔は、装着して [受け入れ §4](acceptance.md#4-ホロテーブルの東京駅デモ約5分) で確認する。`firstBuildingsMs` は建物の受け渡し後に次のフレームを取得した時点の値。

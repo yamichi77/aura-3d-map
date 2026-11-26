@@ -54,9 +54,23 @@ class VectorTileRepository(
         keys.flatMap { memory[Request(it, demo)]?.features?.buildings.orEmpty() }
     }
 
+    internal fun cachedTiles(keys: List<TileKey>, demo: Boolean): Map<TileKey, TileResult> = synchronized(memory) {
+        keys.mapNotNull { key -> cachedTile(Request(key, demo))?.let { key to it } }.toMap()
+    }
+
+    private fun cachedTile(request: Request): TileResult? {
+        val tile = memory[request] ?: return null
+        return when {
+            request.demo -> TileResult(tile.features, TileSource.ASSET)
+            clock.nowMillis() - tile.timestamp in 0..TILE_AGE_MILLIS -> TileResult(tile.features, TileSource.CACHE)
+            else -> null
+        }
+    }
+
     suspend fun tile(key: TileKey, demo: Boolean = false): TileResult {
         require(key.z == 14 && key.x in 0 until (1 shl key.z) && key.y in 0 until (1 shl key.z))
         val request = Request(key, demo)
+        synchronized(memory) { cachedTile(request) }?.let { return it }
         while (true) {
             val pending = CompletableDeferred<TileResult?>()
             val existing = inFlight.putIfAbsent(request, pending)

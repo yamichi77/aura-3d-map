@@ -124,11 +124,14 @@ check_foreground() {
     local activities top launcher
     activities=$(adb_retry shell dumpsys activity activities) || return 1
     top=$(sed -nE 's/.*topResumedActivity[=:].*[[:space:]]([^[:space:]\/]+)\/[^[:space:]]+.*/\1/p' <<< "$activities")
-    if [[ -z $top || $top == "$pkg" ]]; then return 0; fi
+    if [[ -z $top ]]; then
+        top=$(sed -nE 's/.*ResumedActivity[=:].*[[:space:]]([^[:space:]\/]+)\/[^[:space:]]+.*/\1/p' <<< "$activities")
+    fi
+    if [[ $top == "$pkg" || $top == com.android.systemui ]]; then return 0; fi
     launcher=$(adb_retry shell cmd package resolve-activity --brief \
         -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -n 1) || return 1
     if [[ $launcher == "$top/"* ]]; then return 0; fi
-    printf 'SKIP 起動を中止しました。前面で使用中のアプリ: %s\n' "$top"
+    printf 'SKIP 起動を中止しました。前面で使用中のアプリ: %s\n' "${top:-確認できませんでした}"
     return 1
 }
 
@@ -179,7 +182,7 @@ run_diagnostic() {
 
     deadline=$((SECONDS + seconds))
     while (( SECONDS < deadline )); do
-        logs=$(diagnostic_log "$started" -s Aura3d Aura3dProbe Aura3dInput Aura3dAr AndroidRuntime) || break
+        logs=$(diagnostic_log "$started" -s Aura3d Aura3dProbe Aura3dInput Aura3dHolo Aura3dAr AndroidRuntime) || break
         if [[ -n $action ]]; then
             prompts=$(awk -v mode="$mode" 'index($0, mode " ") && / BEGIN /' <<< "$logs")
             if [[ -n $prompts ]]; then

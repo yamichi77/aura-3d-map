@@ -90,7 +90,7 @@ internal class HoloInteraction(
         card = HoloCardPanel(session, root, owners)
         repeat(8) {
             withFrameNanos { }
-            labels += PinLabelPanel(session, root, owners, it)
+            labels += PinLabelPanel(session, root, owners, it, ::pickPin)
         }
         refreshAvailability()
 
@@ -158,6 +158,10 @@ internal class HoloInteraction(
     private fun acceptsInput() = available && !app.state.value.hiddenForSpeed &&
         (diagnostic || app.state.value.mode == AppMode.HOLO)
 
+    fun pickPin(poi: Poi) {
+        if (acceptsInput()) holo.pick(poi)
+    }
+
     override fun begin(surface: Vec3, ground: Vec2?): Boolean {
         gestureActive = acceptsInput() && ground != null && ground.length() <= 0.40 && pickAt(surface) == null
         if (gestureActive) scene.aimAt(ground)
@@ -189,7 +193,10 @@ internal class HoloInteraction(
     override fun end(commitDrag: Boolean) {
         gestureActive = false
         scene.aimAt(null)
-        if (holo.view.value.drag != null) holo.endDrag(commitDrag && acceptsInput())
+        if (holo.view.value.drag != null) {
+            holo.endDrag(commitDrag && acceptsInput())
+            holo.view.value.pan?.logRelease()
+        }
     }
 
     fun placePin(ground: Vec2) {

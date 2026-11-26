@@ -1,11 +1,13 @@
 package io.github.yamichi77.aura3dmaps.diorama.scene
 
+import android.util.Log
 import androidx.compose.runtime.withFrameNanos
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.MeshEntity
 import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
@@ -20,6 +22,9 @@ import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec2
 import io.github.yamichi77.aura3dmaps.diorama.geometry.annulus
 import io.github.yamichi77.aura3dmaps.diorama.geometry.mesh
 import io.github.yamichi77.aura3dmaps.diorama.input.PickablePin
+import io.github.yamichi77.aura3dmaps.diorama.input.INPUT_TAG
+import io.github.yamichi77.aura3dmaps.diorama.input.PinGesture
+import io.github.yamichi77.aura3dmaps.diorama.input.PinHitBox
 import io.github.yamichi77.aura3dmaps.diorama.input.PlateGestureState
 import io.github.yamichi77.aura3dmaps.diorama.ui.HoloCardPanel
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
@@ -67,6 +72,9 @@ internal class HoloTableScene(
     private val ripples = group("ripples", tableRoot)
     private val selection = group("Selected pin", tableRoot).apply { setEnabled(false) }
     private lateinit var selectionHead: Entity
+    private lateinit var hitBoxTemplate: MeshEntity
+    private lateinit var hoverTemplate: MeshEntity
+    private val retired = ArrayDeque<Entity>()
     private lateinit var aimRing: Entity
     private lateinit var leader: List<Entity>
     private var aim: Pair<Vec2, Long>? = null
@@ -149,6 +157,15 @@ internal class HoloTableScene(
         leader = List(2) {
             checkNotNull(uploads.layer(tableRoot, effects[3])).apply { setEnabled(false) }
         }
+        val templates = group("pin mesh templates", tableRoot).apply { setEnabled(false) }
+        val (box, hover) = withContext(Dispatchers.Default) {
+            PinHitBox.meshData().pack(false) to PinMesher.headMesh(MeshPalette.magenta, opacity = 0.80).pack(useVertexColors)
+        }
+        hitBoxTemplate = checkNotNull(uploads.layer(templates, box))
+        hoverTemplate = checkNotNull(uploads.layer(templates, hover))
+        Log.i(INPUT_TAG, "pinHitBoxHalfExtentM=${PinHitBox.HALF_EXTENT} " +
+            "hoverScale=${PinGesture.HOVER_SCALE} pressLimitMs=${PinGesture.MAX_PRESS_MILLIS} " +
+            "moveLimitM=${PinGesture.MAX_MOVEMENT_METERS}")
         baseMaxLayerMillis = uploads.maxMillis
         baseReady = true
         refreshLocation()
@@ -292,12 +309,14 @@ internal class HoloTableScene(
         view: HoloViewState,
         features: MapFeatures,
         pois: List<Poi>,
+        pan: HoloPanTiming? = null,
         shouldInstall: () -> Boolean = { true },
     ): HoloBuildStats? {
         val poisById = pois.associateBy(Poi::id)
         val built = withContext(Dispatchers.Default) {
             val start = System.nanoTime()
-            val geometry = DioramaGeometryBuilder.build(features, pois, view.geometryView())
+            val geometry = DioramaGeometryBuilder.build(features, pois, view.geometryView(),
+                pinExtraTriangles = PinHitBox.TRIANGLES + 8)
             val rings = geometry.buildingFaces.zip(geometry.buildingEdges) { faces, edges ->
                 listOf(faces.pack(useVertexColors), edges.pack(useVertexColors))
             }
@@ -315,32 +334,60 @@ internal class HoloTableScene(
             Prepared(rings, layers, grid, pins, geometry.stats, (System.nanoTime() - start) / 1_000_000.0)
         }
         if (!shouldInstall()) return null
-        // Assemble off-screen and switch parents in the same main-thread turn.
+        pan?.geometryReady(built.millis, built.stats.triangleCount + baseTriangles)
+        val old = content
+        val showBuildingsEarly = pan != null && phase == HoloPhase.VISIBLE &&
+            old?.view?.radiusMeters == view.radiusMeters && old.view.center != view.center
         val root = group("contentRoot", tableRoot).apply { setEnabled(false) }
+        val buildings = group("buildings", root)
         val uploads = Uploads()
         var committed = false
+        var showingEarly = false
         try {
             val rings = built.rings.mapIndexed { index, layers ->
-                group("buildings $index", root).also { ring -> layers.forEach { uploads.layer(ring, it) } }
+                val ring = group("buildings $index", buildings).apply { setEnabled(false) }
+                for (layer in layers) {
+                    uploads.layer(ring, layer, ownFrame = pan != null)
+                    if (!shouldInstall()) return null
+                }
+                ring.setEnabled(true)
+                ring
             }
-            val map = group("roads, rails, water and parks", root)
+            // Replace the whole clipped city together, before uploading streets and pin meshes.
+            if (showBuildingsEarly && built.stats.buildingTriangles > 0) {
+                root.setPose(yawPose(displayedRotation - view.rotationDegrees))
+                old.buildings.setEnabled(false)
+                root.setEnabled(true)
+                showingEarly = true
+                withFrameNanos { if (shouldInstall()) pan.buildingsSubmitted() }
+                if (!shouldInstall()) return null
+            }
+            val extras = group("map and pins", root).apply { setEnabled(false) }
+            val map = group("roads, rails, water and parks", extras)
             built.layers.forEach { uploads.layer(map, it) }
-            val grid = uploads.layer(root, built.grid)
+            val grid = uploads.layer(extras, built.grid)
             val pins = built.pins.mapIndexed { index, pin ->
-                val node = group("pin $index", root)
-                uploads.layer(node, pin.stem)
+                if (!shouldInstall()) return null
+                val node = group("pin $index", extras)
+                val stem = checkNotNull(uploads.layer(node, pin.stem))
                 val head = checkNotNull(uploads.layer(node, pin.head, Pose(pin.headPosition.toVector3())))
-                Pin(pin.poi, node, head, pin.basePosition, pin.headPosition,
+                uploads.yieldIfBusy()
+                val targetStart = System.nanoTime()
+                val hitBox = MeshEntity.create(session, hitBoxTemplate.mesh, hitBoxTemplate.materials, parent = node)
+                val hover = MeshEntity.create(session, hoverTemplate.mesh, hoverTemplate.materials, parent = node)
+                val target = HoloPinTarget(session, pin.poi, hitBox, hover) { interaction?.pickPin(it) }
+                uploads.record(System.nanoTime() - targetStart)
+                Pin(pin.poi, node, stem, head, target, pin.basePosition, pin.headPosition,
                     landed = phase != HoloPhase.APPEARING && pin.poi.id !in pendingDrops)
             }
             if (!shouldInstall()) return null
-            val old = content
-            content = Content(view, root, rings, map, grid, pins)
+            content = Content(view, root, buildings, rings, map, grid, pins)
             edgeRevealStart = if (phase == HoloPhase.VISIBLE && desiredView?.drag == null &&
                 old?.view?.radiusMeters == view.radiusMeters && old.view.center != view.center
             ) System.nanoTime() else 0L
             contentOffset = Vec3.ZERO
             contentYaw = 0.0
+            root.setPose(Pose.Identity)
             applyContentPose()
             committed = true
             northGroup.setPose(yawPose(displayedRotation))
@@ -349,17 +396,43 @@ internal class HoloTableScene(
             appliedPhase = null
             lastPinFrame = 0
             renderFrame(System.nanoTime())
+            extras.setEnabled(true)
             root.setEnabled(true)
-            old?.root?.dispose()
+            old?.root?.let(::retire)
+            pan?.uploadReady(uploads.totalMillis, uploads.maxMillis)
+            if (!showingEarly && pan != null && built.stats.buildingTriangles > 0) {
+                withFrameNanos { pan.buildingsSubmitted() }
+            }
             return HoloBuildStats(built.millis, uploads.totalMillis, maxOf(baseMaxLayerMillis, uploads.maxMillis),
                 built.stats, baseTriangles)
         } finally {
-            if (!committed) root.dispose()
+            if (!committed) {
+                if (showingEarly) old?.buildings?.setEnabled(true)
+                retire(root)
+            }
         }
     }
 
     suspend fun animate() {
-        while (true) withFrameNanos { renderFrame(System.nanoTime()) }
+        while (true) withFrameNanos {
+            renderFrame(System.nanoTime())
+            disposeRetired()
+        }
+    }
+
+    private fun retire(root: Entity) {
+        root.setEnabled(false)
+        retired.addLast(root)
+    }
+
+    private fun disposeRetired() {
+        val start = System.nanoTime()
+        while (retired.isNotEmpty() && System.nanoTime() - start < 2_000_000L) {
+            val node = retired.last()
+            val children = node.children
+            if (children.isEmpty()) retired.removeLast().dispose()
+            else retired.addAll(children)
+        }
     }
 
     private fun refreshVisibility() {
@@ -532,8 +605,14 @@ internal class HoloTableScene(
             ?.takeIf { toTable(it.basePosition).let { base -> hypot(base.x, base.z) <= 0.40 } }
             ?.takeIf { interactive && (it.landed || it.poi.id in pendingDrops) }
         for (pin in pins) {
-            val enabled = pin !== selected
-            if (pin.root.isEnabled(includeParents = false) != enabled) pin.root.setEnabled(enabled)
+            val localHead = PinHitBox.center(pin.headPosition, pin.headOffset.y - pin.drop)
+            val pickable = interactive && desiredView?.drag == null && pin.landed &&
+                toTable(pin.basePosition).let { hypot(it.x, it.z) <= 0.40 }
+            pin.target.update(pickable, localHead, pin.spin)
+            val showStem = pin !== selected
+            val showHead = showStem && !pin.target.hovered
+            if (pin.stem.isEnabled(includeParents = false) != showStem) pin.stem.setEnabled(showStem)
+            if (pin.head.isEnabled(includeParents = false) != showHead) pin.head.setEnabled(showHead)
         }
         if (selection.isEnabled(includeParents = false) != (selected != null)) selection.setEnabled(selected != null)
         if (selected != null) {
@@ -541,6 +620,9 @@ internal class HoloTableScene(
             val head = toTable(selected.headPosition + selected.headOffset)
             selection.setPose(Pose(base.toVector3()))
             selectionHead.setPose(yawPose(selected.spin + contentYaw, head - base))
+            if (selectionHead.isEnabled(includeParents = false) == selected.target.hovered) {
+                selectionHead.setEnabled(!selected.target.hovered)
+            }
             val edge = HoloCardPanel.leftEdge
             val bend = edge - Vec3(0.075, 0.0, 0.0)
             placeLeader(leader[0], head, bend)
@@ -577,16 +659,23 @@ internal class HoloTableScene(
         val totalMillis get() = total / 1_000_000.0
         val maxMillis get() = max / 1_000_000.0
 
-        suspend fun layer(parent: Entity, data: PackedMesh?, pose: Pose = Pose.Identity): Entity? {
+        suspend fun layer(parent: Entity, data: PackedMesh?, pose: Pose = Pose.Identity, ownFrame: Boolean = false): MeshEntity? {
             if (data == null) return null
-            if (System.nanoTime() - frameStart >= 5_000_000L) {
+            yieldIfBusy(ownFrame)
+            val layer = MeshLayerEntity(session, parent, materials)
+            record(layer.replace(data, pose))
+            return layer.entity
+        }
+
+        suspend fun yieldIfBusy(ownFrame: Boolean = false) {
+            if (ownFrame || System.nanoTime() - frameStart >= 3_000_000L) {
                 withFrameNanos { frameStart = System.nanoTime() }
             }
-            val layer = MeshLayerEntity(session, parent, materials)
-            val duration = layer.replace(data, pose)
+        }
+
+        fun record(duration: Long) {
             total += duration
             max = maxOf(max, duration)
-            return layer.entity
         }
     }
 
@@ -600,11 +689,12 @@ internal class HoloTableScene(
     )
 
     private data class PackedPin(val poi: Poi, val basePosition: Vec3, val headPosition: Vec3, val stem: PackedMesh?, val head: PackedMesh?)
-    private data class Pin(val poi: Poi, val root: Entity, val head: Entity, val basePosition: Vec3,
+    private data class Pin(val poi: Poi, val root: Entity, val stem: Entity, val head: Entity,
+                           val target: HoloPinTarget, val basePosition: Vec3,
                            val headPosition: Vec3, var landed: Boolean, var drop: Double = 0.0,
                            var spin: Double = 0.0, var headOffset: Vec3 = Vec3.ZERO)
     private data class Content(val view: HoloViewState, val root: Entity,
-                               val rings: List<Entity>, val map: Entity, val grid: Entity?, val pins: List<Pin>)
+                               val buildings: Entity, val rings: List<Entity>, val map: Entity, val grid: Entity?, val pins: List<Pin>)
     private data class LandingRipple(val entity: Entity, var start: Double? = null)
 
     private companion object {

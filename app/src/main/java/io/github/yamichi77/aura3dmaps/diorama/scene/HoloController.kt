@@ -64,11 +64,12 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
     }
 
     fun drag(displacement: Vec2, rotationDegrees: Double = view.value.rotationDegrees) =
-        update { it.copy(drag = HoloDrag(displacement, rotationDegrees)) }
+        update { it.copy(drag = HoloDrag(displacement, rotationDegrees), pan = null) }
 
     fun endDrag(commit: Boolean) = update {
         if (commit && it.drag != null) manuallyCentered = true
-        it.copy(center = if (commit) it.displayCenter() else it.center, drag = null)
+        val center = if (commit) it.displayCenter() else it.center
+        it.copy(center = center, drag = null, pan = if (center != it.center) HoloPanTiming() else null)
     }
 
     fun canToggle(poi: Poi): Boolean =
@@ -95,7 +96,10 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
     private fun Poi.countsTowardLimit() = source == PoiSource.OSM || source == PoiSource.DEMO
 
     private inline fun update(transform: (HoloViewState) -> HoloViewState) {
-        mutableView.value = transform(mutableView.value)
+        val previous = mutableView.value
+        val next = transform(previous)
+        mutableView.value = if (next.pan === previous.pan &&
+            (next.center != previous.center || next.radiusMeters != previous.radiusMeters)) next.copy(pan = null) else next
     }
 
     companion object {

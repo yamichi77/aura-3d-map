@@ -22,7 +22,10 @@ object PoiBuildingLinker {
     }
 
     internal fun linkByPosition(pois: List<Poi>, buildings: List<BuildingFeature>): List<Poi> =
-        pois.map { poi -> poi.copy(buildingId = buildingAt(poi.position, buildings)?.id) }
+        pois.map { poi ->
+            val building = buildings.firstOrNull { it.bounds.mayContain(poi.position) && contains(it.outline, poi.position) }
+            poi.copy(buildingId = building?.id)
+        }
 
     private fun buildingAt(point: LatLng, buildings: List<BuildingFeature>): BuildingFeature? =
         buildings.firstOrNull { contains(it.outline, point) }

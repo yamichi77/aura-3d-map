@@ -137,7 +137,7 @@ internal class HoloSceneSession(
     private suspend fun renderArea(scene: HoloTableScene, holo: HoloController) = coroutineScope {
         val target = MutableStateFlow(Area(holo.view.value.center, holo.view.value.radiusMeters))
         launch {
-            holo.view.map { Area(it.center, it.radiusMeters) to (it.drag != null) }.distinctUntilChanged()
+            holo.view.map { Area(it.center, it.radiusMeters, it.pan) to (it.drag != null) }.distinctUntilChanged()
                 .collect { (area, dragging) -> if (!dragging) target.value = area }
         }
         launch {
@@ -154,6 +154,7 @@ internal class HoloSceneSession(
                 source.observe(area.view(), offlineDemo).map { area to it }
             }.map { (area, snapshot) ->
                 val loading = snapshot.loadingTiles > 0
+                if (!loading) area.pan?.tilesReady(snapshot.failedTiles)
                 scene.setLoading(loading)
                 app.updateDataStatus(when {
                     loading -> DataStatus.LINK
@@ -170,23 +171,24 @@ internal class HoloSceneSession(
                 .collect { (area, features, pins) ->
                     fun isRelevant(): Boolean {
                         val latest = holo.view.value
-                        return area.radius == latest.radiusMeters && (latest.drag != null || area.center == latest.center)
+                        return area.radius == latest.radiusMeters && area.pan === latest.pan &&
+                            (latest.drag != null || area.center == latest.center)
                     }
                     val remaining = UPDATE_MILLIS - (System.nanoTime() - lastBuildStart) / 1_000_000
-                    if (remaining > 0) delay(remaining)
+                    if (remaining > 0 && holo.view.value.drag != null) delay(remaining)
                     if (!isRelevant()) return@collect
                     val view = area.view()
                     scene.prepareView(view)
                     if (!isRelevant()) return@collect
                     lastBuildStart = System.nanoTime()
-                    scene.replaceContent(view, features, pins, ::isRelevant)
+                    scene.replaceContent(view, features, pins, area.pan, ::isRelevant)
                 }
         } finally {
             scene.setLoading(false)
         }
     }
 
-    private data class Area(val center: LatLng, val radius: Int) {
+    private data class Area(val center: LatLng, val radius: Int, val pan: HoloPanTiming? = null) {
         // Rotating a circular map is a pose change. Geometry stays north-up in its own coordinates.
         fun view() = HoloViewState(center, radius)
     }

@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.diorama.ui
 
 import android.view.View
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -19,12 +20,12 @@ import io.github.yamichi77.aura3dmaps.diorama.scene.yawPose
 import io.github.yamichi77.aura3dmaps.ui.theme.HoloPalette
 import kotlin.math.atan2
 
-internal class PinLabelPanel(session: Session, parent: Entity, owners: View, index: Int) {
+internal class PinLabelPanel(session: Session, parent: Entity, owners: View, index: Int, onPick: (Poi) -> Unit) {
     private val poi = mutableStateOf<Poi?>(null)
     private val panel = TablePanel(session, parent, "Pin label $index", 0.14f, 0.022f, Pose.Identity, owners) {
         TablePanelDensity(140) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                poi.value?.let {
+            poi.value?.let {
+                Box(Modifier.fillMaxSize().clickable { onPick(it) }, contentAlignment = Alignment.Center) {
                     Text(it.name, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = if (it.source == PoiSource.USER) HoloPalette.amber else HoloPalette.core)
                 }
@@ -42,6 +43,7 @@ internal class PinLabelPanel(session: Session, parent: Entity, owners: View, ind
     }
 
     fun hide() {
+        poi.value = null
         if (panel.entity.isEnabled(includeParents = false)) panel.entity.setEnabled(false)
     }
 

@@ -28,6 +28,7 @@ object PinMesher {
         projection: DioramaProjection,
         roofHeights: Map<Long, Double>,
         triangleBudget: Int,
+        extraTrianglesPerPin: Int = 0,
     ): Result {
         val ordered = pois.asSequence()
             .map { it to projection.mapPoint(it.position) }
@@ -39,9 +40,10 @@ object PinMesher {
             .toList()
         val (user, other) = ordered.partition { it.first.category == PoiCategory.USER }
         val candidates = user + other.take(24)
-        val visible = candidates.take(triangleBudget / (FIXED_TRIANGLES + 2 * MIN_RING_SEGMENTS))
+        val perPin = FIXED_TRIANGLES + extraTrianglesPerPin
+        val visible = candidates.take(triangleBudget / (perPin + 2 * MIN_RING_SEGMENTS))
         if (visible.isEmpty()) return Result(emptyList(), candidates.size)
-        val segments = ((triangleBudget / visible.size - FIXED_TRIANGLES) / 2)
+        val segments = ((triangleBudget / visible.size - perPin) / 2)
             .coerceAtMost(PREFERRED_RING_SEGMENTS)
         val pins = visible.map { (poi, point) ->
             val base = (point * projection.scale).atHeight(roofHeights[poi.buildingId] ?: GROUND_OFFSET)
@@ -73,7 +75,7 @@ object PinMesher {
         return PinGeometry(id, base, head, color, stem, headMesh(color), head + Vec3(0.0, 0.015, 0.0))
     }
 
-    internal fun headMesh(color: Rgba): MeshData = mesh {
+    internal fun headMesh(color: Rgba, opacity: Double = 0.45): MeshData = mesh {
         val top = Vec3(0.0, HEAD_RADIUS, 0.0)
         val bottom = Vec3(0.0, -HEAD_RADIUS, 0.0)
         val equator = listOf(Vec3(HEAD_RADIUS, 0.0, 0.0), Vec3(0.0, 0.0, -HEAD_RADIUS),
@@ -81,9 +83,9 @@ object PinMesher {
         for (index in equator.indices) {
             val a = equator[index]
             val b = equator[(index + 1) % equator.size]
-            val upper = color.withAlpha(0.45)
+            val upper = color.withAlpha(opacity)
             val shade = if (index % 2 == 0) 0.62f else 0.74f
-            val lower = Rgba(color.red * shade, color.green * shade, color.blue * shade, 0.45f)
+            val lower = Rgba(color.red * shade, color.green * shade, color.blue * shade, opacity.toFloat())
             face(vertex(top, upper), vertex(a, upper), vertex(b, upper))
             triangle(bottom, b, a, lower)
         }

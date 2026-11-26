@@ -6,8 +6,10 @@ import io.github.yamichi77.aura3dmaps.diorama.scene.HoloAreaSource
 import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec2
+import io.github.yamichi77.aura3dmaps.diorama.geometry.DioramaProjection
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloController
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloInteraction
+import io.github.yamichi77.aura3dmaps.diorama.scene.HoloPanTiming
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloBuildStats
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloTableScene
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
@@ -39,33 +41,43 @@ internal suspend fun runHoloDiagnosis(
     val frames = FrameStats()
     var view = HoloViewState(DemoDataset.TOKYO_CENTER)
 
-    suspend fun installView(next: HoloViewState) {
+    suspend fun installView(next: HoloViewState, pan: HoloPanTiming? = null) {
         scene.setView(next)
         scene.prepareView(next)
         scene.setLoading(true)
         try {
-            val features = source.observe(next, demo = true).last().features
-            lastBuild = scene.replaceContent(next, features, features.pois + catalog.all().value)
+            val snapshot = source.observe(next, demo = true).last()
+            pan?.tilesReady(snapshot.failedTiles)
+            lastBuild = scene.replaceContent(next.copy(rotationDegrees = 0.0), snapshot.features,
+                snapshot.features.pois + catalog.all().value, pan)
         } finally {
             scene.setLoading(false)
         }
     }
 
-    suspend fun step(name: String, action: suspend () -> Unit): Boolean {
+    suspend fun step(name: String, pan: Boolean = false, action: suspend () -> Unit): Boolean {
         try {
             val (_, frame) = frames.measure(action)
             val stats = checkNotNull(lastBuild)
+            val timing = holo.view.value.pan.takeIf { pan }
             val updated = name != "disappear"
             val pass = stats.triangles <= 70_000 && stats.geometry.buildingTriangles <= 45_000 &&
                 stats.geometry.mapTriangles <= 15_000 && stats.geometry.pinTriangles <= 5_000 &&
                 stats.baseTriangles <= 5_000 && (!updated || stats.buildMillis <= 120 && stats.maxLayerMillis <= 8) &&
                 frame.count > 0 && frame.p95 <= 14 && frame.max <= 50
-            if (pass) passed++ else failed++
+            val panPass = timing?.let { it.firstBuildingsMs <= 300 && it.completeMs.isFinite() &&
+                frame.count > 0 && frame.max <= 50 }
+            val stepPassed = if (pan) panPass == true && stats.triangles <= 70_000 else pass
+            if (stepPassed) passed++ else failed++
+            val panFields = timing?.let {
+                String.format(Locale.ROOT, " firstBuildingsMs=%.2f completeMs=%.2f",
+                    it.firstBuildingsMs, it.completeMs)
+            }.orEmpty()
             Log.i(PROBE_TAG, String.format(Locale.ROOT,
-                "holotest step=%s build=%.2f upload=%.2f layerMax=%.2f triangles=%d skippedBuildings=%d frameP95=%.2f frameMax=%.2f %s",
+                "holotest step=%s build=%.2f upload=%.2f layerMax=%.2f triangles=%d skippedBuildings=%d frameP95=%.2f frameMax=%.2f%s %s",
                 name, if (updated) stats.buildMillis else 0.0, if (updated) stats.uploadMillis else 0.0,
                 if (updated) stats.maxLayerMillis else 0.0, stats.triangles, stats.geometry.skippedBuildings,
-                frame.p95, frame.max, if (pass) "PASS" else "FAIL"))
+                frame.p95, frame.max, panFields, if (stepPassed) "PASS" else "FAIL"))
             return true
         } catch (error: CancellationException) {
             throw error
@@ -95,9 +107,19 @@ internal suspend fun runHoloDiagnosis(
     }
     view = view.copy(rotationDegrees = 90.0)
     step("rotation-90") { installView(view); delay(650) }
+    repeat(6) { holo.rotate(clockwise = false) }
     for (shift in 1..4) {
-        view = view.copy(center = GeoMath.fromEnu(DemoDataset.TOKYO_CENTER, 100.0 * shift, 0.0))
-        step("shift-${shift * 100}m") { installView(view); delay(650) }
+        step("shift-${shift * 100}m", pan = true) {
+            val target = GeoMath.fromEnu(DemoDataset.TOKYO_CENTER, 100.0 * shift, 0.0)
+            val offset = DioramaProjection(holo.view.value.geometryView()).project(target)
+            holo.drag(Vec2(-offset.x, -offset.z))
+            delay(100)
+            holo.endDrag(commit = true)
+            view = holo.view.value
+            val timing = checkNotNull(view.pan).also(HoloPanTiming::logRelease)
+            installView(view, timing)
+            delay(650)
+        }
     }
     if (step("interaction-ready") {
             view = holo.view.value
