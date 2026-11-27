@@ -145,3 +145,7 @@ scripts/                   実機確認とデモデータ取得のスクリプ�
 - 写真: [Wikimedia Commons](https://commons.wikimedia.org/)。ファイルごとのライセンスに従い、カードに作者・ライセンス・元のファイルページを表示します。表示用にシアン単色に加工しています
 
 同梱データの出典表記は [ATTRIBUTION.txt](app/src/main/assets/demo/ATTRIBUTION.txt) にもあります。
+
+## ライセンス
+
+ソースコードは [MIT License](LICENSE) です。`app/src/main/assets/demo/` の同梱データと、アプリが実行時に取得するデータには、上記の各出典のライセンスが適用されます。
