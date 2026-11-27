@@ -31,7 +31,7 @@ class ModeController(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         AppState(mode = startMode ?: settings.lastMode, floorOffsetMeters = settings.floorOffsetMeters,
-            visiblePinGroups = settings.visiblePinGroups),
+            visiblePinGroups = PinDisplayGroup.startup),
     )
     val state: StateFlow<AppState> = mutableState.asStateFlow()
 

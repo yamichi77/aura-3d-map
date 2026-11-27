@@ -148,11 +148,15 @@ class ArPanelsTest {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.onNodeWithTag("方位合わせ").assertDoesNotExist()
-        for (group in PinDisplayGroup.entries) compose.onNodeWithTag("pin_group_${group.name}").assertIsDisplayed().assertIsOn()
-        compose.onNodeWithTag("pin_group_FOOD").performClick().assertIsOff()
-        val reloaded = ModeController(AppSettings(ApplicationProvider.getApplicationContext()), startMode = AppMode.HOLO)
-        assertEquals(PinDisplayGroup.all - PinDisplayGroup.FOOD, reloaded.state.value.visiblePinGroups)
+        // Every launch starts with sights and stations only (2026-11-27 user request).
+        for (group in PinDisplayGroup.entries) {
+            val node = compose.onNodeWithTag("pin_group_${group.name}").assertIsDisplayed()
+            if (group in PinDisplayGroup.startup) node.assertIsOn() else node.assertIsOff()
+        }
         compose.onNodeWithTag("pin_group_FOOD").performClick().assertIsOn()
+        val reloaded = ModeController(AppSettings(ApplicationProvider.getApplicationContext()), startMode = AppMode.HOLO)
+        assertEquals(PinDisplayGroup.startup, reloaded.state.value.visiblePinGroups)
+        compose.onNodeWithTag("pin_group_FOOD").performClick().assertIsOff()
         compose.runOnIdle {
             controller.updateNorth(NorthStatus.Walking(9.0))
             state.value = controller.state.value

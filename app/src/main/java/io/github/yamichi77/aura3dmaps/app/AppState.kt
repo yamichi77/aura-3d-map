@@ -24,7 +24,7 @@ data class AppState(
     val holoNoFix: Boolean = false,
     val floorOffsetMeters: Int = 0,
     val elevationStatus: String? = null,
-    val visiblePinGroups: Set<PinDisplayGroup> = PinDisplayGroup.all,
+    val visiblePinGroups: Set<PinDisplayGroup> = PinDisplayGroup.startup,
 ) {
     val position: LatLng? get() = location?.let { LatLng(it.latitude, it.longitude) }
     val accuracyMeters: Float? get() = location?.accuracyMeters

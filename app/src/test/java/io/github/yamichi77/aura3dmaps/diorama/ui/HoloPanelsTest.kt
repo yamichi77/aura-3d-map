@@ -72,6 +72,7 @@ class HoloPanelsTest {
             location = LocationSample(0, center.lat, center.lng, 8f),
             data = DataStatus.LINK,
             north = NorthStatus.Vps(3.0),
+            visiblePinGroups = PinDisplayGroup.all,
         ))
         compose.setContent {
             AdditiveDisplayTheme {

@@ -10,6 +10,9 @@ enum class PinDisplayGroup(val label: String) {
 
     companion object {
         val all: Set<PinDisplayGroup> = entries.toSet()
+
+        /** Shown at every launch (2026-11-27 user request: all groups at once were too many). */
+        val startup: Set<PinDisplayGroup> = setOf(SIGHTS, STATIONS)
     }
 }
 
