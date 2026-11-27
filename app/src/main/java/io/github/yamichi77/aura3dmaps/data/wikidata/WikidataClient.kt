@@ -4,8 +4,8 @@ import io.github.yamichi77.aura3dmaps.data.Clock
 import io.github.yamichi77.aura3dmaps.data.HttpStatusException
 import io.github.yamichi77.aura3dmaps.data.SystemDataClock
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
+import io.github.yamichi77.aura3dmaps.data.isFresh
 import io.github.yamichi77.aura3dmaps.data.optionalData
-import io.github.yamichi77.aura3dmaps.data.requestBytes
 import io.github.yamichi77.aura3dmaps.data.userAgent
 import io.github.yamichi77.aura3dmaps.data.writeAtomically
 import java.io.File
@@ -23,12 +23,14 @@ class WikidataClient(
     private val isOnline: () -> Boolean = { true },
     private val demoDataset: DemoDataset? = null,
     private val fetch: suspend (URL, String) -> String = { url, agent ->
-        requestBytes(url, agent, readTimeoutMillis = 15_000).decodeToString()
+        requestWikimedia(url, agent).decodeToString()
     },
 ) {
     private data class Entry(val meters: Double?, val savedAt: Long)
 
     private val file = filesDir.resolve(HEIGHTS_PATH)
+    private val entitiesDir = filesDir.resolve("wikidata/entities")
+    private val labelsDir = filesDir.resolve("wikidata/labels")
     private val agent = userAgent(versionName)
     private val lock = Mutex()
     private var retryAt = 0L
@@ -62,19 +64,8 @@ class WikidataClient(
                     cache[id]?.let { now - it.savedAt in 0..MAX_AGE_MILLIS } != true
                 }
                 for (batch in missing.chunked(BATCH_SIZE)) {
-                    if (!isOnline() || clock.nowMillis() < retryAt) break
-                    val url = URL("https://www.wikidata.org/w/api.php?action=wbgetentities&props=claims&format=json" +
-                        "&ids=" + batch.joinToString("%7C"))
-                    val heights = optionalData {
-                        try {
-                            parseResponse(fetch(url, agent), batch)
-                        } catch (error: HttpStatusException) {
-                            if (error.status == 429) {
-                                retryAt = clock.nowMillis() + (error.retryAfterSeconds ?: 60L) * 1_000L
-                            }
-                            throw error
-                        }
-                    } ?: break
+                    val response = fetchEntities(batch, "claims") ?: break
+                    val heights = batch.associateWith { entityHeight(response.optJSONObject(it)) }
                     val savedAt = clock.nowMillis()
                     heights.forEach { (id, meters) -> cache[id] = Entry(meters, savedAt) }
                     optionalData { save() }
@@ -82,6 +73,61 @@ class WikidataClient(
                 validIds.filter(cache::containsKey).associateWith { cache[it]?.meters }
             }
         }
+
+    suspend fun details(ids: Collection<String>): Map<String, WikidataDetails> = withContext(Dispatchers.IO) {
+        val validIds = ids.filter(ITEM_ID::matches).distinct()
+        lock.withLock {
+            val entities = cachedEntities(validIds, entitiesDir,
+                "labels%7Cdescriptions%7Cclaims%7Csitelinks&sitefilter=jawiki&languages=ja%7Cen")
+                .filterValues { it.length() > 0 && !it.has("missing") }
+            val references = entities.values.flatMap(WikidataDetailsParser::references)
+                .filter(ITEM_ID::matches).distinct()
+            val labels = cachedEntities(references, labelsDir, "labels&languages=ja%7Cen")
+                .mapNotNull { (id, entity) -> WikidataDetailsParser.label(entity)?.let { id to it } }.toMap()
+            entities.mapValues { (_, entity) -> WikidataDetailsParser.parse(entity, labels) }
+        }
+    }
+
+    private suspend fun cachedEntities(ids: List<String>, directory: File, props: String): Map<String, JSONObject> {
+        val cached = mutableMapOf<String, JSONObject>()
+        val missing = ids.filter { id ->
+            val entry = directory.resolve("$id.json")
+            val json = optionalData { if (entry.isFile) JSONObject(entry.readText()) else null }
+            if (json != null) cached[id] = json
+            json == null || !entry.isFresh(clock.nowMillis(), MAX_AGE_MILLIS)
+        }
+        for (batch in missing.chunked(BATCH_SIZE)) {
+            val fetched = fetchEntities(batch, props) ?: break
+            val savedAt = clock.nowMillis()
+            for (id in batch) {
+                val entity = fetched.optJSONObject(id) ?: JSONObject()
+                cached[id] = entity
+                optionalData {
+                    directory.resolve("$id.json").writeAtomically {
+                        it.writeText(entity.toString())
+                        it.setLastModified(savedAt)
+                    }
+                }
+            }
+        }
+        return cached
+    }
+
+    private suspend fun fetchEntities(ids: List<String>, props: String): JSONObject? {
+        if (!isOnline() || clock.nowMillis() < retryAt) return null
+        val url = URL("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=$props" +
+            "&ids=" + ids.joinToString("%7C"))
+        return optionalData {
+            try {
+                responseEntities(fetch(url, agent))
+            } catch (error: HttpStatusException) {
+                if (error.status == 429) {
+                    retryAt = clock.nowMillis() + (error.retryAfterSeconds ?: 60L) * 1_000L
+                }
+                throw error
+            }
+        }
+    }
 
     private fun save() {
         val json = JSONObject()
@@ -98,10 +144,14 @@ class WikidataClient(
         private val ITEM_ID = Regex("Q[1-9][0-9]*")
 
         internal fun parseResponse(json: String, ids: Collection<String>): Map<String, Double?> {
+            val entities = responseEntities(json)
+            return ids.associateWith { id -> entityHeight(entities.optJSONObject(id)) }
+        }
+
+        private fun responseEntities(json: String): JSONObject {
             val response = JSONObject(json)
             require(!response.has("error") && response.optInt("success") == 1) { "Wikidata request failed" }
-            val entities = response.getJSONObject("entities")
-            return ids.associateWith { id -> entityHeight(entities.optJSONObject(id)) }
+            return response.getJSONObject("entities")
         }
 
         private fun entityHeight(entity: JSONObject?): Double? {

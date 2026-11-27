@@ -4,8 +4,7 @@ import io.github.yamichi77.aura3dmaps.geo.LatLng
 
 enum class PoiCategory { LANDMARK, TOWER, STATION, TEMPLE_SHRINE, MUSEUM, BUILDING, PARK, USER, IMPORTED, OTHER }
 
-// The existing category is also the persisted and InfoCard category. The map uses the
-// finer classification, recovered from the OSM tags that are already in the cache.
+// Keep the persisted category and recover the finer classification from OSM tags or Wikipedia IDs.
 enum class NearbyPoiCategory(val importance: Double) {
     FOOD(0.25), SHOP(0.25), LODGING(0.3), PUBLIC(0.3), WIKI(0.5);
 

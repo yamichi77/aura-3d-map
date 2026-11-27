@@ -22,7 +22,7 @@ internal object ArUiPlacement {
     fun console(eye: Vec3, yawDegrees: Double) =
         WorldUiPose(eye + directionInPerception(0.0, yawDegrees) * 0.75 + Vec3(0.0, -0.55, 0.0), yawDegrees)
 
-    const val CARD_HEIGHT_METERS = 0.36
+    const val CARD_HEIGHT_METERS = 0.44
 
     fun card(eye: Vec3, pin: Vec3): ArCardPlacement? {
         val delta = pin - eye

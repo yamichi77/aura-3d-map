@@ -34,8 +34,7 @@ class WikipediaSummaryClient(
     private val memory = LinkedHashMap<String, Summary>(64, 0.75f, true)
 
     override suspend fun summary(wikipediaTag: String?): String? = withContext(Dispatchers.IO) {
-        val title = wikipediaTag?.takeIf { it.startsWith("ja:") }?.substringAfter(':')?.trim()
-            ?.takeIf(String::isNotEmpty) ?: return@withContext null
+        val title = japaneseTitle(wikipediaTag) ?: return@withContext null
         val now = clock.nowMillis()
         synchronized(memory) { memory[title] }
             ?.takeIf { now - it.savedAt in 0..MAX_AGE_MILLIS }
@@ -51,8 +50,7 @@ class WikipediaSummaryClient(
                 return@withContext it
             }
         }
-        val encoded = URLEncoder.encode(title, Charsets.UTF_8.name()).replace("+", "%20")
-        val url = URL("https://ja.wikipedia.org/api/rest_v1/page/summary/$encoded")
+        val url = URL("https://ja.wikipedia.org/api/rest_v1/page/summary/${encode(title)}")
         val text = optionalData { parseSummary(fetch(url, userAgent)) } ?: return@withContext null
         val savedAt = clock.nowMillis()
         optionalData {
@@ -72,6 +70,15 @@ class WikipediaSummaryClient(
 
     companion object {
         private const val MAX_AGE_MILLIS = 7 * 24 * 60 * 60 * 1_000L
+
+        internal fun japaneseTitle(tag: String?): String? =
+            tag?.takeIf { it.startsWith("ja:") }?.substringAfter(':')?.substringBefore('#')?.trim()
+                ?.takeIf(String::isNotEmpty)
+
+        internal fun articleUrl(tag: String?): String? =
+            japaneseTitle(tag)?.let { "https://ja.wikipedia.org/wiki/${encode(it.replace(' ', '_'))}" }
+
+        private fun encode(title: String) = URLEncoder.encode(title, Charsets.UTF_8.name()).replace("+", "%20")
 
         fun parseSummary(json: String): String? = JSONObject(json).nonBlankString("extract")
     }
