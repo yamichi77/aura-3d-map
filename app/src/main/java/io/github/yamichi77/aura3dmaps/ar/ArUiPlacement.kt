@@ -1,8 +1,6 @@
 package io.github.yamichi77.aura3dmaps.ar
 
 import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
-import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -11,7 +9,7 @@ internal data class WorldUiPose(val position: Vec3, val yawDegrees: Double) {
     fun above(meters: Double) = copy(position = position + Vec3(0.0, meters, 0.0))
 }
 
-internal data class ArCardPlacement(val pose: WorldUiPose, val leaderStart: Vec3, val leaderEnd: Vec3)
+internal data class ArCardPlacement(val pose: WorldUiPose)
 
 internal data class CompassMark(val label: String, val bearing: Double) {
     companion object {
@@ -30,19 +28,7 @@ internal object ArUiPlacement {
         val delta = pin - eye
         if (hypot(delta.x, delta.z) < 1e-6) return null
         val bearing = HeadingAxes.travelBearing(delta.x, delta.z)
-        val pose = spherical(eye, bearing, -15.0, 1.4)
-        val start = pose.above(CARD_HEIGHT_METERS / 2).position
-        val startElevation = elevation(start - eye)
-        val pinOffset = elevation(delta) - startElevation
-        // End near the diamond in the view at selection time, keeping the mesh within reach.
-        val tipOffset = pinOffset - (pinOffset / 2).coerceIn(-2.0, 2.0)
-        val leaderOffset = when {
-            abs(tipOffset) >= 5.0 -> tipOffset
-            pinOffset < 0.0 -> -ArLeaderLine.EXTENDED_LENGTH_DEGREES
-            else -> ArLeaderLine.EXTENDED_LENGTH_DEGREES
-        }
-        val end = spherical(eye, bearing, startElevation + leaderOffset, minOf(1.6, delta.length() * 0.9)).position
-        return ArCardPlacement(pose, start, end)
+        return ArCardPlacement(spherical(eye, bearing, -15.0, 1.4))
     }
 
     fun compass(eye: Vec3, mark: CompassMark, northOffset: Double) =
@@ -59,7 +45,6 @@ internal object ArUiPlacement {
         return WorldUiPose(eye + offset, -bearing)
     }
 
-    private fun elevation(delta: Vec3) = Math.toDegrees(atan2(delta.y, hypot(delta.x, delta.z)))
 }
 
 internal class ArConsoleRelocation {

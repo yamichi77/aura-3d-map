@@ -18,6 +18,21 @@ class HoloControllerTest {
     private val controller = HoloController(HoloViewState(center))
 
     @Test
+    fun clusterZoomsOneStepThenOpensTheListAndCanSelectAMember() {
+        val members = List(3) { Poi("$it", "試験 $it", fix, PoiCategory.BUILDING, null, null,
+            null, 0.9, source = PoiSource.DEMO) }
+        controller.openCluster(members)
+        assertEquals(fix, controller.view.value.center)
+        assertEquals(150, controller.view.value.radiusMeters)
+        assertTrue(controller.view.value.cluster.isEmpty())
+        controller.openCluster(members)
+        assertEquals(members, controller.view.value.cluster)
+        controller.select(members.last())
+        assertEquals(members.last(), controller.view.value.selectedPin)
+        assertTrue(controller.view.value.cluster.isEmpty())
+    }
+
+    @Test
     fun cyclesAndClampsRadiusChangesAndRotatesInBothDirections() {
         controller.changeRadius(zoomIn = true)
         controller.changeRadius(zoomIn = true)

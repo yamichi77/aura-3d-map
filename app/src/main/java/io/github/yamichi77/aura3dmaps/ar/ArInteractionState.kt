@@ -10,3 +10,7 @@ internal fun nextFloorOffset(meters: Int): Int {
 
 internal fun shouldCloseArCard(motion: MotionState, idleMillis: Long) =
     motion == MotionState.FAST || idleMillis >= if (motion == MotionState.WALKING) 10_000L else 30_000L
+
+internal data class ArClusterList(val id: String, val members: List<ArPinPlacement>) {
+    fun member(id: String): ArPinPlacement? = members.firstOrNull { it.id == id }
+}

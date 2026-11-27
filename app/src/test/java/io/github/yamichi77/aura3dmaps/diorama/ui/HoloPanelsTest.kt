@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +28,7 @@ import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.location.LocationSample
@@ -63,8 +66,10 @@ class HoloPanelsTest {
         ))
         compose.setContent {
             AdditiveDisplayTheme {
-                Box(Modifier.size(620.dp, 89.dp).background(Color.Black).testTag("console")) {
-                    ConsolePanel(HoloViewState(center), state.value, actions::add)
+                Box(Modifier.size(620.dp, 127.dp).background(Color.Black).testTag("console")) {
+                    ConsolePanel(HoloViewState(center), state.value, actions::add, onToggleGroup = { group ->
+                        state.value = state.value.copy(visiblePinGroups = state.value.visiblePinGroups - group)
+                    })
                 }
             }
         }
@@ -73,6 +78,8 @@ class HoloPanelsTest {
             compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
         }
         compose.runOnIdle { assertEquals(ConsoleAction.entries.toList(), actions) }
+        for (group in PinDisplayGroup.entries) compose.onNodeWithTag("pin_group_${group.name}").assertIsDisplayed().assertIsOn()
+        compose.onNodeWithTag("pin_group_SHOP").performClick().assertIsOff()
         for (label in listOf("R 300m ・ 1:750", "35.6812N 139.7671E",
             "© OpenMapTiles © OpenStreetMap contributors", "位置 ±8m", "方位 VPS ±3°", "DATA LINK…")) {
             compose.onNodeWithText(label).assertIsDisplayed()

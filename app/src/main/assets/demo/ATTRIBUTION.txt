@@ -6,3 +6,5 @@ https://www.openstreetmap.org/copyright
 標高: 国土地理院 標高タイル
 https://maps.gsi.go.jp/development/demtile.html
 高さ: Wikidata（CC0）
+名所の名前と位置: 日本語 Wikipedia（GeoSearch）
+https://ja.wikipedia.org/

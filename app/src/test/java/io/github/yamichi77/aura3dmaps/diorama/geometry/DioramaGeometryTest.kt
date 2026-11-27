@@ -136,17 +136,19 @@ class DioramaGeometryTest {
     }
 
     @Test
-    fun selectsTop24PoisAndKeepsUserPinsWithinTheTableAndPinBudget() {
-        val others = (1..30).map { poi("poi-$it", point(it.toDouble(), 0.0), importance = it.toDouble()) }
+    fun selectsEightyPinsAndKeepsUserPinsWithinTheTableAndPinBudget() {
+        val others = (1..90).map { index ->
+            poi("poi-$index", point((index % 10) * 20.0 - 90, (index / 10) * 20.0 - 90), importance = index.toDouble())
+        }
         val users = listOf(
             poi("user-a", point(300.0, 0.0), PoiCategory.USER),
             poi("user-b", point(0.0, 20.0), PoiCategory.USER),
         )
         val outside = poi("outside", point(301.0, 0.0), PoiCategory.USER)
         val geometry = DioramaGeometryBuilder.build(MapFeatures(), others + users + outside, defaultView)
-        assertEquals(26, geometry.pins.size)
+        assertEquals(80, geometry.pins.size)
         assertEquals(users.map(Poi::id), geometry.pins.take(2).map(PinGeometry::id))
-        assertEquals((30 downTo 7).map { "poi-$it" }, geometry.pins.drop(2).map(PinGeometry::id))
+        assertEquals((90 downTo 13).map { "poi-$it" }, geometry.pins.drop(2).map(PinGeometry::id))
         assertFalse(geometry.pins.any { it.id == outside.id })
         assertMeshBounds(geometry)
 
@@ -154,7 +156,20 @@ class DioramaGeometryTest {
             GeometryBudget(pinTriangles = 39))
         assertEquals(users.map(Poi::id), tight.pins.map(PinGeometry::id))
         assertEquals(36, tight.stats.pinTriangles)
-        assertEquals(24, tight.stats.budgetSkippedPins)
+        assertEquals(78, tight.stats.budgetSkippedPins)
+    }
+
+    @Test
+    fun putsThreePinsWithinTwoPointFiveCentimetersInOneCrystal() {
+        val seed = poi("seed", center, importance = 1.0)
+        val edge = poi("edge", point(18.75, 0.0))
+        val near = poi("near", point(-10.0, 0.0))
+        val outside = poi("outside", point(18.76, 0.0))
+        val geometry = DioramaGeometryBuilder.build(MapFeatures(), listOf(outside, edge, seed, near), defaultView)
+        assertEquals(listOf(seed.id, outside.id), geometry.pins.map { it.id })
+        assertEquals(setOf(seed, edge, near), geometry.pins.first().clusterMembers.toSet())
+        assertTrue(geometry.pins.last().clusterMembers.isEmpty())
+        assertTrue(geometry.pins.first().headMesh.bounds().max.x > geometry.pins.last().headMesh.bounds().max.x)
     }
 
     @Test

@@ -11,6 +11,8 @@ import androidx.xr.scenecore.MeshEntity
 import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
+import io.github.yamichi77.aura3dmaps.data.pins.isShownIn
 import io.github.yamichi77.aura3dmaps.diorama.geometry.BUILDING_RING_COUNT
 import io.github.yamichi77.aura3dmaps.diorama.geometry.BaseMesher
 import io.github.yamichi77.aura3dmaps.diorama.geometry.DioramaGeometryBuilder
@@ -53,11 +55,13 @@ internal data class HoloBuildStats(
     val maxLayerMillis: Double,
     val geometry: GeometryStats,
     val baseTriangles: Int,
+    val inRangePins: Int,
+    val clusters: Int,
 ) {
     val triangles get() = geometry.triangleCount + baseTriangles
 }
 
-internal data class RenderedPin(val poi: Poi, val base: Vec3, val head: Vec3) {
+internal data class RenderedPin(val poi: Poi, val base: Vec3, val head: Vec3, val clusterMembers: List<Poi>) {
     fun pickable() = PickablePin(poi.id, base, head)
 }
 
@@ -314,7 +318,8 @@ internal class HoloTableScene(
     }
 
     fun renderedPins(): List<RenderedPin> = visiblePins().mapNotNull { pin ->
-        if (!pin.landed) null else RenderedPin(pin.poi, toTable(pin.basePosition), toTable(pin.headPosition + pin.headOffset))
+        if (!pin.landed || !pin.root.isEnabled(includeParents = false)) null else RenderedPin(pin.poi, toTable(pin.basePosition),
+            toTable(pin.headPosition + pin.headOffset), pin.clusterMembers)
     }.filter { hypot(it.base.x, it.base.z) <= 0.40 }
 
     private fun toTable(position: Vec3): Vec3 {
@@ -327,6 +332,14 @@ internal class HoloTableScene(
     }
 
     private fun visiblePins() = content?.takeIf { it.pinRoot.isEnabled(includeParents = false) }?.pins.orEmpty()
+
+    fun applyPinGroups(groups: Set<PinDisplayGroup>) {
+        for (pin in content?.pins.orEmpty()) {
+            val show = pin.poi.isShownIn(groups) && pin.clusterMembers.all { it.isShownIn(groups) }
+            if (pin.root.isEnabled(includeParents = false) != show) pin.root.setEnabled(show)
+        }
+        lastPinFrame = 0
+    }
 
     fun aimAt(point: Vec2?) {
         aim = point?.let { it to System.nanoTime() }
@@ -441,9 +454,9 @@ internal class HoloTableScene(
                 val targetStart = System.nanoTime()
                 val hitBox = MeshEntity.create(session, hitBoxTemplate.mesh, hitBoxTemplate.materials, parent = node)
                 val hover = MeshEntity.create(session, hoverTemplate.mesh, hoverTemplate.materials, parent = node)
-                val target = HoloPinTarget(session, pin.poi, hitBox, hover) { interaction?.pickPin(it) }
+                val target = HoloPinTarget(session, pin.poi, hitBox, hover) { interaction?.pickPin(it, pin.clusterMembers) }
                 uploads.record(System.nanoTime() - targetStart)
-                Pin(pin.poi, node, checkNotNull(stem), checkNotNull(head), target, pin.basePosition, pin.headPosition, landed =
+                Pin(pin.poi, pin.clusterMembers, node, checkNotNull(stem), checkNotNull(head), target, pin.basePosition, pin.headPosition, landed =
                     pin.poi.id !in pendingDrops && (pin.poi.id in oldPins ||
                         (phase != HoloPhase.APPEARING && transition == null)))
             }
@@ -473,7 +486,8 @@ internal class HoloTableScene(
             old?.map?.root?.let(::retire)
             pan?.uploadReady(uploads.totalMillis, uploads.maxMillis)
             return HoloBuildStats(built.millis, uploads.totalMillis, maxOf(baseMaxLayerMillis, uploads.maxMillis),
-                built.stats, baseTriangles)
+                built.stats, baseTriangles, built.pins.sumOf { maxOf(1, it.clusterMembers.size) },
+                built.pins.count { it.clusterMembers.isNotEmpty() })
         } finally {
             pendingFlat?.map?.root?.let(::retire)
             pendingRaised?.let(::retire)
@@ -508,7 +522,8 @@ internal class HoloTableScene(
         }
         val poisById = pois.associateBy(Poi::id)
         val pins = geometry.pins.map {
-            PackedPin(poisById.getValue(it.id), it.base, it.head, it.stemMesh.pack(useVertexColors), it.headMesh.pack(useVertexColors))
+            PackedPin(poisById.getValue(it.id), it.clusterMembers, it.base, it.head,
+                it.stemMesh.pack(useVertexColors), it.headMesh.pack(useVertexColors))
         }
         val millis = flatBuildMillis + (System.nanoTime() - start) / 1_000_000.0
         PreparedRaised(rings, pins, geometry.stats(flatStats, millis), millis)
@@ -869,8 +884,9 @@ internal class HoloTableScene(
         val millis: Double,
     )
 
-    private data class PackedPin(val poi: Poi, val basePosition: Vec3, val headPosition: Vec3, val stem: PackedMesh?, val head: PackedMesh?)
-    private data class Pin(val poi: Poi, val root: Entity, val stem: Entity, val head: Entity,
+    private data class PackedPin(val poi: Poi, val clusterMembers: List<Poi>, val basePosition: Vec3,
+                                 val headPosition: Vec3, val stem: PackedMesh?, val head: PackedMesh?)
+    private data class Pin(val poi: Poi, val clusterMembers: List<Poi>, val root: Entity, val stem: Entity, val head: Entity,
                            val target: HoloPinTarget, val basePosition: Vec3,
                            val headPosition: Vec3, var landed: Boolean, var drop: Double = 0.0,
                            var spin: Double = 0.0, var headOffset: Vec3 = Vec3.ZERO, var alpha: Float = 1f)

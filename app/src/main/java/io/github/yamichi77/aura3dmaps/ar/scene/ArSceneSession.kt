@@ -30,7 +30,7 @@ internal class ArSceneSession(
     private val ar: ArSession,
     private val noticePending: () -> Boolean,
 ) {
-    private val pins = ArPinLayer(session, owners, ar.debug.useVertexColors, ar.debug.mode == "artest") { ar.choose(it) }
+    private val pins = ArPinLayer(session, owners, ar.debug.mode == "artest") { ar.choose(it) }
     private val catch = CatchMesh(session, ar, pins::selectablePlacements)
     private val flights = PinFlight(session, ar.debug.useVertexColors)
     private val worldUi = ArWorldUi(session, owners, app, ar)
@@ -46,7 +46,6 @@ internal class ArSceneSession(
             launch { catch.initialize() }
             launch { worldUi.initialize() }
             launch { compass.initialize() }
-            launch { pins.animateDotMesh() }
             if (ar.debug.mode == "artest") launch {
                 runArDiagnosis(ar, catch, compass, pinLayerReady = { pins.hasAnchoredPanels })
             }
@@ -82,7 +81,7 @@ internal class ArSceneSession(
                     val pending = app.holoController?.pendingRealSpacePins
                     pending?.values?.removeAll { now - it >= 3_000 || state.hiddenForSpeed }
                     val hidden = if (arMode || pending.isNullOrEmpty()) suppressed.keys else suppressed.keys + pending.keys
-                    pins.frame(show, hidden, arrivals, direct, state.motion, now, now - last)
+                    pins.frame(show, hidden, arrivals, direct, state.motion, state.visiblePinGroups, now, now - last)
                     last = now
                 }
             }

@@ -28,7 +28,7 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
     fun changeRadius(zoomIn: Boolean) = update {
         val radii = HoloViewState.RADII
         val index = radii.indexOf(it.radiusMeters) + if (zoomIn) -1 else 1
-        it.copy(radiusMeters = radii[index.coerceIn(radii.indices)])
+        it.copy(radiusMeters = radii[index.coerceIn(radii.indices)], cluster = emptyList())
     }
 
     fun rotate(clockwise: Boolean) = update {
@@ -40,7 +40,7 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
 
     fun currentLocation(position: LatLng?) {
         if (position != null) manuallyCentered = true
-        update { if (position == null) it.copy(noFix = true) else it.copy(center = position, noFix = false) }
+        update { if (position == null) it.copy(noFix = true) else it.copy(center = position, noFix = false, cluster = emptyList()) }
     }
 
     fun positionAvailable(position: LatLng) {
@@ -52,9 +52,21 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
         }
     }
 
-    fun pick(poi: Poi) = update { it.copy(selectedPin = poi.takeUnless { p -> p.id == it.selectedPin?.id }) }
+    fun pick(poi: Poi) = select(poi.takeUnless { it.id == view.value.selectedPin?.id })
 
-    fun select(poi: Poi?) = update { it.copy(selectedPin = poi) }
+    fun select(poi: Poi?) = update { it.copy(selectedPin = poi, cluster = emptyList()) }
+
+    fun openCluster(members: List<Poi>) = update { state ->
+        require(members.size >= 3)
+        val radii = HoloViewState.RADII
+        val index = radii.indexOf(state.radiusMeters)
+        if (index == 0) state.copy(selectedPin = null, cluster = members)
+        else {
+            manuallyCentered = true
+            state.copy(center = members.first().position, radiusMeters = radii[index - 1],
+                selectedPin = null, cluster = emptyList())
+        }
+    }
 
     fun centerOnSelection() = update { state ->
         state.selectedPin?.let {
@@ -64,7 +76,7 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
     }
 
     fun drag(displacement: Vec2, rotationDegrees: Double = view.value.rotationDegrees) =
-        update { it.copy(drag = HoloDrag(displacement, rotationDegrees), pan = null) }
+        update { it.copy(drag = HoloDrag(displacement, rotationDegrees), pan = null, cluster = emptyList()) }
 
     fun endDrag(commit: Boolean) = update {
         if (commit && it.drag != null) manuallyCentered = true
@@ -93,7 +105,7 @@ internal class HoloController(initial: HoloViewState, private var waitingForFirs
         placements.tryEmit(event)
     }
 
-    private fun Poi.countsTowardLimit() = source == PoiSource.OSM || source == PoiSource.DEMO
+    private fun Poi.countsTowardLimit() = source == PoiSource.OSM || source == PoiSource.DEMO || source == PoiSource.WIKI
 
     private inline fun update(transform: (HoloViewState) -> HoloViewState) {
         val previous = mutableView.value

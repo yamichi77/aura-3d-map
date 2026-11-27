@@ -21,6 +21,7 @@ import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
+import io.github.yamichi77.aura3dmaps.data.pins.isShownIn
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec2
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import io.github.yamichi77.aura3dmaps.diorama.input.PinPicker
@@ -35,6 +36,9 @@ import io.github.yamichi77.aura3dmaps.diorama.ui.PinLabelPanel
 import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanel
 import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanelDensity
 import io.github.yamichi77.aura3dmaps.ui.hud.InfoCardActions
+import io.github.yamichi77.aura3dmaps.ui.hud.ClusterPinRow
+import io.github.yamichi77.aura3dmaps.ui.hud.PinClusterPanel
+import io.github.yamichi77.aura3dmaps.geo.GeoMath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -65,6 +69,8 @@ internal class HoloInteraction(
     private var plate: TablePlate? = null
     private var console: TablePanel? = null
     private var card: HoloCardPanel? = null
+    private var clusterPanel: TablePanel? = null
+    private val clusterRows = mutableStateOf<List<ClusterPinRow>>(emptyList())
     private val labels = mutableListOf<PinLabelPanel>()
     private val placementDetails = mutableMapOf<String, Deferred<PinDetails>>()
     private val resolvedDetails = MutableStateFlow<PinDetails?>(null)
@@ -78,18 +84,29 @@ internal class HoloInteraction(
         val root = scene.tableRoot
         plate = TablePlate(session, root, owners, pitch, scene::eyeInTable, this)
         withFrameNanos { }
-        console = TablePanel(session, root, "Holo console", 0.56f, 0.08f,
+        console = TablePanel(session, root, "Holo console", 0.56f, 0.115f,
             Pose(Vector3(0f, 0.02f, 0.47f), Quaternion.fromAxisAngle(Vector3.Right, -40f)), owners) {
             TablePanelDensity(620) {
                 ConsolePanel(consoleView.value, appState.value,
-                    ::applyConsoleAction, holo.realSpaceNorthMissing.collectAsState().value)
+                    ::applyConsoleAction, holo.realSpaceNorthMissing.collectAsState().value,
+                    onToggleGroup = { if (acceptsInput()) app.togglePinGroup(it) })
             }
         }
         withFrameNanos { }
         card = HoloCardPanel(session, root, owners)
-        repeat(8) {
+        withFrameNanos { }
+        clusterPanel = TablePanel(session, root, "Holo pin cluster", 0.34f, 0.28f,
+            yawPose(-25.0, Vec3(0.58, 0.24, -0.05)), owners) {
+            val rows = clusterRows.value
+            if (rows.isNotEmpty()) TablePanelDensity(340) {
+                PinClusterPanel(rows, { poi ->
+                    if (acceptsInput() && poi.isShownIn(app.state.value.visiblePinGroups)) holo.select(poi)
+                }, { if (acceptsInput()) holo.select(null) })
+            }
+        }
+        repeat(12) {
             withFrameNanos { }
-            labels += PinLabelPanel(session, root, owners, it, ::pickPin)
+            labels += PinLabelPanel(session, root, owners, it) { pin -> pickPin(pin.poi, pin.clusterMembers) }
         }
         refreshAvailability()
 
@@ -97,10 +114,19 @@ internal class HoloInteraction(
             holo.view.collect { view ->
                 consoleView.value = view
                 scene.setView(view)
+                updateCluster(view)
                 if (app.state.value.mode == AppMode.HOLO) app.selectPin(view.selectedPin?.id)
             }
         }
-        scope.launch { app.state.collect { appState.value = it } }
+        scope.launch {
+            app.state.collect { state ->
+                if (state.visiblePinGroups != appState.value.visiblePinGroups) scene.applyPinGroups(state.visiblePinGroups)
+                appState.value = state
+                val view = holo.view.value
+                if (view.selectedPin?.isShownIn(state.visiblePinGroups) == false ||
+                    view.cluster.any { !it.isShownIn(state.visiblePinGroups) }) holo.select(null)
+            }
+        }
         scope.launch {
             holo.view.map { it.selectedPin }.distinctUntilChanged().collectLatest { poi ->
                 resolvedDetails.value = null
@@ -151,14 +177,28 @@ internal class HoloInteraction(
                 card?.update(null)
                 labels.forEach(PinLabelPanel::hide)
             }
+            updateCluster(holo.view.value)
+        }
+    }
+
+    private fun updateCluster(view: HoloViewState) {
+        val rows = if (available) view.cluster.map { ClusterPinRow(it, GeoMath.distanceMeters(view.center, it.position)) }
+            else emptyList()
+        clusterRows.value = rows
+        clusterPanel?.entity?.let { entity ->
+            val show = rows.isNotEmpty()
+            if (entity.isEnabled(includeParents = false) != show) entity.setEnabled(show)
         }
     }
 
     private fun acceptsInput() = available && !app.state.value.hiddenForSpeed &&
         (diagnostic || app.state.value.mode == AppMode.HOLO)
 
-    fun pickPin(poi: Poi) {
-        if (acceptsInput()) holo.pick(poi)
+    fun pickPin(poi: Poi, members: List<Poi>) {
+        if (!acceptsInput()) return
+        val groups = app.state.value.visiblePinGroups
+        if (!poi.isShownIn(groups) || members.any { !it.isShownIn(groups) }) return
+        if (members.isEmpty()) holo.pick(poi) else holo.openCluster(members)
     }
 
     override fun begin(surface: Vec3, ground: Vec2?): Boolean {
@@ -168,14 +208,14 @@ internal class HoloInteraction(
     }
 
     override fun tap(surface: Vec3) {
-        if (acceptsInput()) pickAt(surface)?.let(holo::pick)
+        if (acceptsInput()) pickAt(surface)?.let { pickPin(it.poi, it.clusterMembers) }
     }
 
-    private fun pickAt(surface: Vec3): Poi? {
+    private fun pickAt(surface: Vec3): RenderedPin? {
         val eye = scene.eyeInTable() ?: return null
         val rendered = scene.renderedPins()
         val hit = PinPicker.pickThrough(eye, surface, rendered.map(RenderedPin::pickable)) ?: return null
-        return rendered.firstOrNull { it.poi.id == hit.id }?.poi
+        return rendered.firstOrNull { it.poi.id == hit.id }
     }
 
     override fun drag(displacement: Vec2) {
@@ -293,11 +333,13 @@ internal class HoloInteraction(
             val refreshed = selected.copy(heightMeters = updated.heightMeters, heightSource = updated.heightSource)
             if (refreshed != selected) holo.select(refreshed)
         }
-        val ranked = pins.sortedByDescending { it.poi.importance }.take(6)
-        val shown = (ranked + listOfNotNull(selectedPin)).distinctBy { it.poi.id }
+        val groups = app.state.value.visiblePinGroups
+        val ranked = pins.filter { it.poi.isShownIn(groups) && it.clusterMembers.all { poi -> poi.isShownIn(groups) } }
+            .sortedWith(compareByDescending<RenderedPin> { it.clusterMembers.isNotEmpty() }.thenByDescending { it.poi.importance })
+        val shown = (listOfNotNull(selectedPin) + ranked).distinctBy { it.poi.id }.take(labels.size)
         for ((index, label) in labels.withIndex()) {
             val pin = shown.getOrNull(index)
-            if (pin == null) label.hide() else label.update(pin.poi, pin.head, eye)
+            if (pin == null) label.hide() else label.update(pin, eye)
         }
     }
 
@@ -309,6 +351,7 @@ internal class HoloInteraction(
         plate?.dispose()
         console?.dispose()
         card?.dispose()
+        clusterPanel?.dispose()
         labels.forEach(PinLabelPanel::dispose)
     }
 

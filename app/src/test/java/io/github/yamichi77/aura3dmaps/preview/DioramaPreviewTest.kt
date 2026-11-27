@@ -6,7 +6,12 @@ import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileRepository
 import io.github.yamichi77.aura3dmaps.data.mvt.VectorTileTransport
-import io.github.yamichi77.aura3dmaps.geo.TileMath
+import io.github.yamichi77.aura3dmaps.data.osm.MapAreaRepository
+import io.github.yamichi77.aura3dmaps.data.osm.OsmTileRepository
+import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
+import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
+import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaGeoSearchClient
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -49,9 +54,13 @@ class DioramaPreviewTest {
         val dataset = DemoDataset { path -> assets.resolve(path).takeIf(File::isFile)?.inputStream() }
         val tiles = VectorTileRepository(temporary.root, "test", isOnline = { false }, demoDataset = dataset,
             transport = VectorTileTransport { _, _ -> error("Demo tiles must load offline") })
-        for (radius in listOf(300.0, 600.0)) {
-            val features = TileMath.tilesCovering(DemoDataset.TOKYO_CENTER, radius * 1.3, 14)
-                .fold(MapFeatures()) { all, key -> all + tiles.tile(key, demo = true).features }
+        val osm = OsmTileRepository(temporary.root, OverpassClient("test", transport = OverpassTransport { _, _, _ ->
+            error("Demo POIs must load offline")
+        }), isOnline = { false }, demoDataset = dataset, vectorTiles = tiles)
+        val wiki = WikipediaGeoSearchClient(temporary.root, "test", { false }, dataset)
+        val areas = MapAreaRepository(osm, { false }, wiki::nearby)
+        for (radius in listOf(150.0, 300.0, 600.0)) {
+            val features = areas.mapArea(DemoDataset.TOKYO_CENTER, radius, demo = true).last().features
             render("holo-demo-tokyo-${radius.toInt()}m", radius, eye, data = features to features.pois,
                 at = DemoDataset.TOKYO_CENTER, rotation = 0.0, verifySaturation = true)
         }

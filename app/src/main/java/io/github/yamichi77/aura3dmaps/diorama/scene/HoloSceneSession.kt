@@ -9,8 +9,9 @@ import io.github.yamichi77.aura3dmaps.app.ModeController
 import io.github.yamichi77.aura3dmaps.data.PinDetailsRepository
 import io.github.yamichi77.aura3dmaps.data.demo.DemoDataset
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
-import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
+import io.github.yamichi77.aura3dmaps.data.pins.isShownIn
+import io.github.yamichi77.aura3dmaps.data.pins.isPersonalPin
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diagnostics.runHoloDiagnosis
@@ -105,7 +106,7 @@ internal class HoloSceneSession(
                         } else {
                             holo.pendingRealSpacePins.clear()
                         }
-                        val heads = scene.renderedPins().mapNotNull { pin ->
+                        val heads = scene.renderedPins().filter { it.clusterMembers.isEmpty() }.mapNotNull { pin ->
                             scene.perceptionPoint(pin.head)?.let { position -> pin.poi.id to position }
                         }.toMap()
                         onTableMode(it, heads) { if (it == AppMode.AR) scene.showHolo(false) }
@@ -160,6 +161,9 @@ internal class HoloSceneSession(
             }
         }
         val demo = app.state.map { options.demoTokyo || it.holoNoFix }.distinctUntilChanged()
+        val displayPins = combine(pinCatalog.all(), app.state.map { it.visiblePinGroups }.distinctUntilChanged()) { pins, groups ->
+            pins.filter { it.isPersonalPin } to groups
+        }.distinctUntilChanged()
         val installation = Mutex()
         var areaJob: Job? = null
         try {
@@ -186,21 +190,22 @@ internal class HoloSceneSession(
                                 })
                             }
                             snapshot.features to !loading
-                        }.distinctUntilChanged().combine(pinCatalog.all()) { (features, ready), pins ->
-                            Triple(features, features.pois + pins.filter {
-                                it.source == PoiSource.USER || it.source == PoiSource.IMPORT
-                            }, ready)
-                        }.distinctUntilChanged().conflate().collect { (features, pins, ready) ->
+                        }.distinctUntilChanged().combine(displayPins) { (features, ready), (pins, groups) ->
+                            val candidates = features.pois + pins
+                            Triple(features, candidates.filter { it.isShownIn(groups) }, ready) to groups
+                        }.distinctUntilChanged().conflate().collect { (content, groups) ->
+                            val (features, pins, ready) = content
                             if (!ready && next.pan == null && features == MapFeatures()) return@collect
                             val remaining = UPDATE_MILLIS - (System.nanoTime() - lastBuildStart) / 1_000_000
                             if (remaining > 0 && holo.view.value.drag != null) delay(remaining)
                             installation.withLock {
-                                if (!isRelevant()) return@withLock
+                                fun canInstall() = isRelevant() && groups == app.state.value.visiblePinGroups
+                                if (!canInstall()) return@withLock
                                 scene.setView(holo.view.value)
                                 scene.prepareView(view)
-                                if (!isRelevant()) return@withLock
+                                if (!canInstall()) return@withLock
                                 lastBuildStart = System.nanoTime()
-                                scene.replaceContent(view, features, pins, next.pan, ready, ::isRelevant)
+                                scene.replaceContent(view, features, pins, next.pan, ready, ::canInstall)
                             }
                         }
                     }

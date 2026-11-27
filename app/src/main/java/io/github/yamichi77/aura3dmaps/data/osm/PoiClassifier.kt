@@ -1,5 +1,6 @@
 package io.github.yamichi77.aura3dmaps.data.osm
 
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
@@ -7,7 +8,6 @@ import io.github.yamichi77.aura3dmaps.geo.LatLng
 
 object PoiClassifier {
     private val heightPattern = Regex("""([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(m|ft)?""", RegexOption.IGNORE_CASE)
-    private val foodAmenities = setOf("cafe", "restaurant", "fast_food", "bar", "pub", "biergarten", "food_court", "ice_cream")
 
     fun parseHeight(value: String?): Double? {
         val match = value?.trim()?.let(heightPattern::matchEntire) ?: return null
@@ -22,14 +22,16 @@ object PoiClassifier {
         val name = nameOf(tags) ?: return null
         val explicitHeight = HeightResolver.tagHeight(tags)
         val measuredOrLevels = explicitHeight ?: HeightResolver.levelsHeight(tags)
-        if (excluded(id, tags, measuredOrLevels)) return null
+        if (excluded(id, tags)) return null
         val tower = tags["man_made"] in OverpassQueries.towers
         if (far && !tower && (explicitHeight ?: 0.0) < 150) return null
+        val nearby = NearbyPoiCategory.fromOsm(tags)
         val category = when {
             tower || (isBuilding(tags) && (measuredOrLevels ?: 0.0) >= 100) -> PoiCategory.TOWER
             tags["railway"] == "station" || tags["public_transport"] == "station" -> PoiCategory.STATION
             tags["amenity"] == "place_of_worship" -> PoiCategory.TEMPLE_SHRINE
             tags["tourism"] in setOf("museum", "gallery") -> PoiCategory.MUSEUM
+            nearby != null -> PoiCategory.OTHER
             tags["tourism"] == "attraction" || "historic" in tags ||
                 "wikipedia" in tags || "wikidata" in tags -> PoiCategory.LANDMARK
             isBuilding(tags) -> PoiCategory.BUILDING
@@ -37,16 +39,19 @@ object PoiClassifier {
             far -> PoiCategory.OTHER
             else -> return null
         }
+        val localCategory = nearby.takeIf { category == PoiCategory.OTHER }
         return HeightResolver.resolve(Poi(
             id, name, position, category, null, null,
-            parseHeight(tags["ele"]), importance(category, measuredOrLevels, tags), tags, PoiSource.OSM,
+            parseHeight(tags["ele"]), localCategory?.importance(tags) ?: importance(category, measuredOrLevels, tags),
+            tags, PoiSource.OSM, nearbyCategory = localCategory,
         ))
     }
 
     internal fun isArCandidate(poi: Poi): Boolean {
         if (poi.source != PoiSource.OSM || poi.id.startsWith("mvt:")) return true
         val tags = poi.tags
-        if (excluded(poi.id, tags, poi.heightMeters)) return false
+        if (excluded(poi.id, tags)) return false
+        if (poi.nearbyCategory != null) return true
         val notableBuilding = (poi.category == PoiCategory.BUILDING || poi.buildingId != null || isBuilding(tags)) &&
             ((poi.heightMeters ?: 0.0) >= 40.0 || hasWikipedia(tags))
         return when (poi.category) {
@@ -60,13 +65,11 @@ object PoiClassifier {
         }
     }
 
-    private fun excluded(id: String, tags: Map<String, String>, height: Double?): Boolean {
+    private fun excluded(id: String, tags: Map<String, String>): Boolean {
         val relation = id.startsWith("osm:relation:")
         val station = tags["railway"] == "station" || tags["public_transport"] == "station"
-        val retail = tags["amenity"] in foodAmenities || "shop" in tags
         return (relation && (tags["type"] == "route" || tags["type"] == "boundary" || "boundary" in tags)) ||
-            "highway" in tags || ("railway" in tags && !station) || "waterway" in tags ||
-            (retail && (!hasWikipedia(tags) || (height ?: 0.0) < 40.0))
+            "highway" in tags || ("railway" in tags && !station) || "waterway" in tags
     }
 
     private fun hasWikipedia(tags: Map<String, String>) = !tags["wikipedia"].isNullOrBlank()

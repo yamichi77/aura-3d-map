@@ -2,7 +2,6 @@ package io.github.yamichi77.aura3dmaps.preview
 
 import io.github.yamichi77.aura3dmaps.ar.ArSafetyResult
 import io.github.yamichi77.aura3dmaps.ar.relativeBearing
-import io.github.yamichi77.aura3dmaps.ar.scene.meshColor
 import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshData
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
 import java.awt.BasicStroke
@@ -120,28 +119,30 @@ object PreviewRenderer {
         graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         var heads = 0
         try {
-            for (pin in visuals.dots + visuals.visible) {
+            for (pin in visuals.visible) {
                 val relative = Math.toRadians(relativeBearing(pin.placement.bearingDegrees, bearingDegrees))
                 val depth = kotlin.math.cos(relative)
                 if (depth <= 0.0) continue
                 val x = width / 2 + focal * tan(relative)
                 val y = height / 2 - focal * tan(Math.toRadians(pin.placement.elevationDegrees)) / depth
                 if (x !in 0.0..width.toDouble() || y !in 0.0..height.toDouble()) continue
-                val color = pin.style.color.meshColor()
-                graphics.color = Color(color.red, color.green, color.blue, pin.opacity)
-                val isDot = pin in visuals.dots
-                val r = (focal * tan(Math.toRadians(if (isDot) 0.30 else 1.10)) / depth)
-                if (isDot) {
-                    graphics.fill(Path2D.Double().apply {
-                        moveTo(x, y - r); lineTo(x + r, y); lineTo(x, y + r); lineTo(x - r, y); closePath()
-                    })
-                    continue
+                val color = Color(pin.style.color.rgb)
+                graphics.color = Color(color.red, color.green, color.blue, (255 * pin.opacity).toInt())
+                val r = focal * tan(Math.toRadians(1.10)) / depth
+                val diamond = Path2D.Double().apply {
+                    moveTo(x, y - r); lineTo(x + r, y); lineTo(x, y + r); lineTo(x - r, y); closePath()
                 }
                 heads++
                 val stroke = (focal * tan(Math.toRadians(0.35))).toFloat()
                 graphics.stroke = BasicStroke(stroke)
-                graphics.draw(Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r))
-                graphics.fill(Ellipse2D.Double(x - stroke / 2, y - stroke / 2, stroke.toDouble(), stroke.toDouble()))
+                graphics.draw(diamond)
+                val count = pin.placement.clusterMembers.size
+                if (count == 0) {
+                    graphics.fill(Ellipse2D.Double(x - stroke / 2, y - stroke / 2, stroke.toDouble(), stroke.toDouble()))
+                } else if (pin.showLabel) {
+                    val text = count.toString()
+                    graphics.drawString(text, (x - graphics.fontMetrics.stringWidth(text) / 2).toFloat(), (y + 4).toFloat())
+                }
                 val bottom = y + r + focal * tan(Math.toRadians(3.0)) / depth
                 graphics.stroke = BasicStroke(stroke / 2)
                 graphics.draw(Line2D.Double(x, y + r, x, bottom))

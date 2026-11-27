@@ -8,6 +8,9 @@ import io.github.yamichi77.aura3dmaps.ar.scene.tableToPerception
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
+import io.github.yamichi77.aura3dmaps.data.pins.isShownIn
 import io.github.yamichi77.aura3dmaps.diorama.scene.yawPose
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
@@ -44,15 +47,14 @@ class ArIntegrationTest {
         val overlap = tower.copy(id = "other", importance = 1.0)
         val pipeline = ArPipeline(ElevationModel(GroundElevation { null }))
         val result = pipeline.project(input.copy(pins = listOf(tower, overlap), selectedPinId = tower.id))
-        assertEquals(listOf(tower.id), result.pins.visible.map { it.id })
-        assertEquals(listOf(overlap.id), result.pins.dots.map { it.id })
+        assertEquals(listOf(tower.id, overlap.id), result.pins.visible.map { it.id })
         assertEquals(ElevationSource.GPS, result.elevations.getValue(tower.id).source)
         assertEquals(12.0, result.elevations.getValue(tower.id).eyeAltitudeMeters)
     }
 
     @Test
-    fun capsRankedCandidatesBeforeResolvingElevationAndCapsDots() = runTest {
-        val low = (1..300).map { index ->
+    fun capsRankedCandidatesBeforeResolvingElevationAndGroupsTheOverlap() = runTest {
+        val low = (1..1_000).map { index ->
             tower.copy(id = "low-$index", position = pointAt(500.0 + index / 10.0, 0.0), importance = 0.2)
         }
         val top = tower.copy(id = "top", position = pointAt(800.0, 0.0), importance = 1.0)
@@ -63,11 +65,11 @@ class ArIntegrationTest {
             null
         }))
         val frame = pipeline.project(input.copy(pins = low + top + outOfRange))
-        assertEquals(300, frame.placements.size)
-        assertEquals(top.id, frame.pins.visible.single().id)
-        assertEquals(40, frame.pins.dots.size)
-        assertEquals(low.take(40).map { it.id }, frame.pins.dots.map { it.id })
-        assertEquals(301, lookedUp.size) // Eye plus the 300 admitted candidates.
+        assertEquals(1_000, frame.placements.size)
+        val cluster = frame.pins.visible.single()
+        assertEquals(top.id, cluster.poi.id)
+        assertEquals((listOf(top) + low.dropLast(1)).map { it.id }, cluster.clusterMembers.map { it.id })
+        assertEquals(1_001, lookedUp.size) // Eye plus the 1,000 admitted candidates.
         assertFalse(low.last().position in lookedUp)
         assertFalse(outOfRange.position in lookedUp)
     }
@@ -83,6 +85,28 @@ class ArIntegrationTest {
         assertEquals(catalog, realSpacePins(AppMode.AR, catalog, users, enabled))
         assertEquals(listOf("osm:1", "osm:2", "osm:3", "import:1", "user:on"),
             realSpacePins(AppMode.HOLO, catalog, users, enabled).map { it.id })
+    }
+
+    @Test
+    fun groupFiltersApplyToEveryCategoryAndAlwaysIncludePersonalPins() {
+        val cafesAndFacilities = NearbyPoiCategory.entries.map { kind ->
+            testPoi(kind.name, category = PoiCategory.OTHER).copy(nearbyCategory = kind)
+        }
+        val station = testPoi("station", category = PoiCategory.STATION)
+        val sight = testPoi("sight", category = PoiCategory.TOWER)
+        val personal = listOf(testPoi("user", source = PoiSource.USER), testPoi("import", source = PoiSource.IMPORT))
+        val all = cafesAndFacilities + station + sight + personal
+        val groups = mapOf(
+            PinDisplayGroup.SIGHTS to listOf("WIKI", "sight"),
+            PinDisplayGroup.STATIONS to listOf("station"),
+            PinDisplayGroup.FOOD to listOf("FOOD"),
+            PinDisplayGroup.SHOP to listOf("SHOP"),
+            PinDisplayGroup.LODGING_PUBLIC to listOf("LODGING", "PUBLIC"),
+        )
+        for ((group, ids) in groups) {
+            assertEquals(ids + listOf("user", "import"), all.filter { it.isShownIn(setOf(group)) }.map { it.id })
+        }
+        assertEquals(personal, all.filter { it.isShownIn(emptySet()) })
     }
 
     @Test

@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +28,9 @@ import io.github.yamichi77.aura3dmaps.ar.ArPinStyle
 import io.github.yamichi77.aura3dmaps.ar.ArPinVisual
 import io.github.yamichi77.aura3dmaps.ar.placement
 import io.github.yamichi77.aura3dmaps.ar.scene.PinBillboardPanel
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
+import io.github.yamichi77.aura3dmaps.ui.hud.ClusterPinRow
+import io.github.yamichi77.aura3dmaps.ui.hud.PinClusterPanel
 import io.github.yamichi77.aura3dmaps.location.LocationSample
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.preview.PreviewRenderer
@@ -79,6 +84,44 @@ class ArPanelsTest {
     }
 
     @Test
+    fun clusterBillboardOpensPagedListAndSelectingARowReturnsItsPin() {
+        val pins = List(13) { index ->
+            val pin = placement("member-$index", index * 0.1)
+            pin.copy(poi = pin.poi.copy(name = "施設 ${index + 1}"), trueDistanceMeters = 230.0 + index)
+        }
+        val cluster = pins.first().copy(id = "cluster", clusterMembers = pins)
+        val visual = ArPinVisual(cluster, 1f, true, true, false, ArPinStyle(ArPinColor.CORAL, dashed = false))
+        val open = mutableStateOf(false)
+        var chosen: String? = null
+        compose.setContent {
+            AdditiveDisplayTheme {
+                if (open.value) {
+                    Box(Modifier.size(390.dp, 312.dp).background(Color.Black).testTag("cluster_preview")) {
+                        PinClusterPanel(pins.map { ClusterPinRow(it.poi, it.trueDistanceMeters) },
+                            { chosen = it.id }, { open.value = false })
+                    }
+                } else {
+                    Box(Modifier.size(250.dp, 156.dp).background(Color.Black).testTag("cluster_billboard")) {
+                        PinBillboardPanel(visual, true, { open.value = true })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("13", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("ほか 12", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        val billboard = compose.onNodeWithTag("cluster_billboard").fetchSemanticsNode().boundsInWindow
+        compose.runOnIdle { PreviewRenderer.savePanel(compose.activity.window.decorView, billboard, "ar-cluster") }
+        compose.onNodeWithTag("ar_pin").performClick()
+        compose.onNodeWithText("230 m", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("cluster_pin_member-12").assertDoesNotExist()
+        val list = compose.onNodeWithTag("cluster_preview").fetchSemanticsNode().boundsInWindow
+        compose.runOnIdle { PreviewRenderer.savePanel(compose.activity.window.decorView, list, "ar-cluster-list") }
+        compose.onNodeWithTag("cluster_next").performClick()
+        compose.onNodeWithTag("cluster_pin_member-12").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("member-12", chosen) }
+    }
+
+    @Test
     fun consoleShowsAutomaticNorthStatusAndHandlesFloorCycleAndHolo() {
         val settings = AppSettings(ApplicationProvider.getApplicationContext())
         val controller = ModeController(settings, startMode = AppMode.AR)
@@ -94,6 +137,9 @@ class ArPanelsTest {
                         onCycleFloor = {
                             controller.cycleFloorOffset()
                             state.value = controller.state.value
+                        }, onToggleGroup = {
+                            controller.togglePinGroup(it)
+                            state.value = controller.state.value
                         })
                 }
             }
@@ -102,6 +148,11 @@ class ArPanelsTest {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.onNodeWithTag("方位合わせ").assertDoesNotExist()
+        for (group in PinDisplayGroup.entries) compose.onNodeWithTag("pin_group_${group.name}").assertIsDisplayed().assertIsOn()
+        compose.onNodeWithTag("pin_group_FOOD").performClick().assertIsOff()
+        val reloaded = ModeController(AppSettings(ApplicationProvider.getApplicationContext()), startMode = AppMode.HOLO)
+        assertEquals(PinDisplayGroup.all - PinDisplayGroup.FOOD, reloaded.state.value.visiblePinGroups)
+        compose.onNodeWithTag("pin_group_FOOD").performClick().assertIsOn()
         compose.runOnIdle {
             controller.updateNorth(NorthStatus.Walking(9.0))
             state.value = controller.state.value

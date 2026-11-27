@@ -5,6 +5,7 @@ import io.github.yamichi77.aura3dmaps.data.model.AreaKind
 import io.github.yamichi77.aura3dmaps.data.model.BuildingFeature
 import io.github.yamichi77.aura3dmaps.data.model.HeightSource
 import io.github.yamichi77.aura3dmaps.data.model.MapFeatures
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
@@ -87,7 +88,8 @@ internal object OpenMapTilesMapper {
         val heights = footprints.associate { it.id to it.heightMeters }
         val linkedPois = PoiBuildingLinker.linkByPosition(pois, footprints).map { poi ->
             val height = heights[poi.buildingId]?.takeIf { it > 0 }
-            val importance = PoiClassifier.importance(poi.category, height, poi.tags) + poi.importance
+            val importance = (poi.nearbyCategory?.importance(poi.tags)
+                ?: PoiClassifier.importance(poi.category, height, poi.tags)) + poi.importance
             poi.copy(heightMeters = height, heightSource = height?.let { HeightSource.VECTOR_TILE },
                 importance = importance.coerceAtMost(1.0))
         }
@@ -106,6 +108,13 @@ internal object OpenMapTilesMapper {
                 "shinto", "christian", "muslim", "jewish", "hindu") } -> PoiCategory.TEMPLE_SHRINE
             classes.any { it in setOf("museum", "gallery", "art_gallery") } -> PoiCategory.MUSEUM
             classes.any { it in setOf("attraction", "monument", "memorial", "castle") } -> PoiCategory.LANDMARK
+            else -> PoiCategory.OTHER
+        }
+        val nearby = if (category != PoiCategory.OTHER) null else when {
+            classes.any { it in NearbyPoiCategory.foodAmenities || it == "beer" } -> NearbyPoiCategory.FOOD
+            classes.any { it in NearbyPoiCategory.lodgingTourism || it == "lodging" } -> NearbyPoiCategory.LODGING
+            classes.any { it in NearbyPoiCategory.publicAmenities } -> NearbyPoiCategory.PUBLIC
+            classes.any { it in shopClasses } -> NearbyPoiCategory.SHOP
             else -> return null
         }
         val identifier = feature.id?.toString() ?: feature.index.toString()
@@ -116,9 +125,14 @@ internal object OpenMapTilesMapper {
             name, TileMath.tilePoint(key, point.x, point.y, extent), category,
             null, heightSource = null, groundElevationMeters = null, importance = rankBoost,
             tags = tags.filterKeys { it == "class" || it == "subclass" || it == "rank" }.mapValues { it.value.toString() },
-            source = PoiSource.OSM,
+            source = PoiSource.OSM, nearbyCategory = nearby,
         )
     }
+
+    // OpenMapTiles groups shop=* into several classes as well as the generic shop class.
+    private val shopClasses = setOf("shop", "grocery", "convenience", "supermarket", "department_store",
+        "mall", "alcohol_shop", "clothing_store", "music", "florist", "furniture", "electronics",
+        "bakery", "butcher", "books", "bicycle", "kiosk", "chemist", "hairdresser", "optician", "toys")
 
     private fun centroidIsInTile(ring: List<MvtPoint>, extent: Int): Boolean {
         var areaTwice = 0.0

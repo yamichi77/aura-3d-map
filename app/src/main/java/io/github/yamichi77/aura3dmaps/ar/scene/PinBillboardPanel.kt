@@ -4,8 +4,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -41,15 +44,7 @@ internal const val BILLBOARD_HEIGHT_HEADS = 3.125f
 internal const val BILLBOARD_HEAD_X = 0.98f
 internal const val BILLBOARD_HEAD_Y = 0.98f
 
-internal fun ArPinColor.composeColor(): Color = when (this) {
-    ArPinColor.CYAN -> HoloPalette.cyan
-    ArPinColor.TEAL -> HoloPalette.teal
-    ArPinColor.BLUE -> HoloPalette.blue
-    ArPinColor.GREEN -> HoloPalette.green
-    ArPinColor.AMBER -> HoloPalette.amber
-    ArPinColor.VIOLET -> HoloPalette.violet
-    ArPinColor.MAGENTA -> HoloPalette.magenta
-}
+internal fun ArPinColor.composeColor(): Color = Color(rgb or 0xFF000000.toInt())
 
 internal fun pinDistance(meters: Double) = if (meters < 1_000) "${meters.roundToInt()} m"
     else String.format(Locale.ROOT, "%.1f km", meters / 1_000)
@@ -77,6 +72,7 @@ internal fun PinBillboardPanel(
         }
     }
     val position = visual.placement
+    val count = position.clusterMembers.size
     val progress = reveal?.floatValue ?: 1f
     val alpha = quantumContentAlpha(progress)
     val color = visual.style.color.composeColor()
@@ -99,7 +95,7 @@ internal fun PinBillboardPanel(
                 start.y, end.y), start, end, line * 0.56f)
             val dash = if (visual.style.dashed) PathEffect.dashPathEffect(floatArrayOf(line * 1.3f, line)) else null
             drawPath(diamond, color, alpha = alpha, style = Stroke(line, pathEffect = dash))
-            drawCircle(color, line * 0.60f, point, alpha = alpha)
+            if (count == 0) drawCircle(color, line * 0.60f, point, alpha = alpha)
             if (visual.isSelected && pulse.value < 1f) {
                 val radius = head * (0.14f + pulse.value * 0.54f)
                 drawOval(color, end - Offset(radius, radius / 4), Size(2 * radius, radius / 2),
@@ -122,15 +118,24 @@ internal fun PinBillboardPanel(
             }
         }
         if (visual.showLabel) {
-            Text(position.poi.name, Modifier.offset(84.dp, 23.dp).width(150.dp),
-                color = HoloPalette.core.copy(alpha = alpha), fontSize = 16.sp, lineHeight = 18.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (count > 0) {
+                Box(Modifier.offset(29.dp, 37.dp).size(40.dp, 24.dp), contentAlignment = Alignment.Center) {
+                    Text(count.toString(), color = HoloPalette.core.copy(alpha = alpha), fontSize = 12.sp, maxLines = 1)
+                }
+            }
+            Row(Modifier.offset(84.dp, 23.dp).width(150.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(position.poi.name, Modifier.weight(1f, fill = false),
+                    color = HoloPalette.core.copy(alpha = alpha), fontSize = 16.sp, lineHeight = 18.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (count > 0) Text(" ほか ${count - 1}", color = color.copy(alpha = alpha), fontSize = 13.sp,
+                    lineHeight = 16.sp, maxLines = 1)
+            }
             val uncertainty = if (visual.style.dashed) " ・ ±${position.uncertaintyDegrees.roundToInt()}°" else ""
             val height = position.poi.heightMeters?.let { "▲${it.roundToInt()} m" } ?: "高さ不明"
             Text("${pinDistance(position.trueDistanceMeters)} ・ $height$uncertainty", Modifier.offset(84.dp, 44.dp),
                 color = HoloPalette.teal.copy(alpha = alpha), fontSize = 14.sp, lineHeight = 16.sp, maxLines = 1)
             if (visual.isLocked) {
-                Text("つまむ: 情報", Modifier.offset(84.dp, 72.dp),
+                Text(if (count > 0) "つまむ: 一覧" else "つまむ: 情報", Modifier.offset(94.dp, 72.dp),
                     color = HoloPalette.magenta.copy(alpha = alpha * 0.7f), fontSize = 14.sp, lineHeight = 16.sp)
             }
         }

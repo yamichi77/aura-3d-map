@@ -24,6 +24,7 @@ import io.github.yamichi77.aura3dmaps.data.pins.PinCatalog
 import io.github.yamichi77.aura3dmaps.data.pins.PinImport
 import io.github.yamichi77.aura3dmaps.data.pins.UserPinRepository
 import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaSummaryClient
+import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaGeoSearchClient
 import io.github.yamichi77.aura3dmaps.heading.HeadPoseSource
 import io.github.yamichi77.aura3dmaps.heading.NorthResolver
 import io.github.yamichi77.aura3dmaps.heading.VpsTracking
@@ -76,8 +77,11 @@ internal class AppContainer(context: Context) {
             isOnline = ::isOnline, demoDataset = demoDataset, vectorTiles = vectorTileRepository,
         )
     }
-    val mapAreaRepository by lazy { MapAreaRepository(osmTileRepository, ::isOnline) }
-    val poiAreaRepository by lazy { PoiAreaRepository(osmTileRepository) }
+    private val wikipediaGeoSearch by lazy {
+        WikipediaGeoSearchClient(context.filesDir, BuildConfig.VERSION_NAME, ::isOnline, demoDataset)
+    }
+    val mapAreaRepository by lazy { MapAreaRepository(osmTileRepository, ::isOnline, wikipediaGeoSearch::nearby) }
+    val poiAreaRepository by lazy { PoiAreaRepository(osmTileRepository, wikipediaGeoSearch::nearby) }
     val elevationRepository by lazy {
         ElevationRepository(
             context.filesDir, GsiDemTileClient(BuildConfig.VERSION_NAME),

@@ -11,6 +11,7 @@ import io.github.yamichi77.aura3dmaps.data.osm.OverpassClient
 import io.github.yamichi77.aura3dmaps.data.osm.OverpassTransport
 import io.github.yamichi77.aura3dmaps.data.osm.TileSource
 import io.github.yamichi77.aura3dmaps.data.wikidata.WikidataClient
+import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaGeoSearchClient
 import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
 import java.io.File
@@ -77,7 +78,12 @@ class DemoDatasetTest {
             result.features.pois
         }.distinctBy { it.id }
         val bundledHeights = dataset.open(WikidataClient.HEIGHTS_PATH)!!.bufferedReader().use { JSONObject(it.readText()) }
-        assertEquals(osmPois.mapNotNull { it.tags["wikidata"] }.toSet(), bundledHeights.keys().asSequence().toSet())
+        // Additional OSM POIs can use their OSM or estimated heights until Wikidata heights are bundled.
+        val landmarkIds = osmPois.filter { it.id in DemoDataset.TOKYO_AR_LANDMARK_IDS }.mapNotNull { it.tags["wikidata"] }
+        assertEquals(2, landmarkIds.size)
+        assertTrue(landmarkIds.all { bundledHeights.optDouble(it) > 0 })
+        val articles = WikipediaGeoSearchClient(temporary.root, "test", { false }, dataset).nearby(center, demo = true)
+        assertTrue(articles.size in 1..500)
         val bytes = directory.walkTopDown().filter(File::isFile).sumOf(File::length) + attribution.length()
         assertTrue(bytes <= 8_000_000L)
         println("Tokyo demo: ${vectorKeys.size} MVT, ${demKeys.size} DEM, ${osmFiles.size} Overpass, $bytes bytes")

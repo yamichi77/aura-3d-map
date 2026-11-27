@@ -13,8 +13,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.dp
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.AppState
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
 import io.github.yamichi77.aura3dmaps.ui.hud.HudIcon
 import io.github.yamichi77.aura3dmaps.ui.hud.ModeStatusLine
+import io.github.yamichi77.aura3dmaps.ui.hud.PinGroupButtons
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumButton
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumLabeledButton
 import io.github.yamichi77.aura3dmaps.ui.hud.drawQuantumParticles
@@ -26,6 +28,7 @@ internal fun ArConsolePanel(
     state: AppState,
     onHolo: () -> Unit,
     onCycleFloor: () -> Unit,
+    onToggleGroup: (PinDisplayGroup) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
@@ -34,6 +37,7 @@ internal fun ArConsolePanel(
             QuantumLabeledButton("床 +${state.floorOffsetMeters}m", HudIcon.FLOOR, onClick = onCycleFloor)
         }
         ModeStatusLine(state)
+        PinGroupButtons(state.visiblePinGroups, onToggleGroup)
     }
 }
 

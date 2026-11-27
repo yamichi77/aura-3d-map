@@ -15,6 +15,7 @@ internal data class HoloViewState(
     val drag: HoloDrag? = null,
     val noFix: Boolean = false,
     val pan: HoloPanTiming? = null,
+    val cluster: List<Poi> = emptyList(),
 ) {
     init {
         require(radiusMeters in RADII && rotationDegrees.isFinite())

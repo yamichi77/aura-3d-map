@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.xr.scenecore.Space
 import io.github.yamichi77.aura3dmaps.ar.ArSession
 import io.github.yamichi77.aura3dmaps.ar.ArPipeline
+import io.github.yamichi77.aura3dmaps.ar.ArProjectionFrame
+import io.github.yamichi77.aura3dmaps.ar.categoryName
 import io.github.yamichi77.aura3dmaps.ar.LockOn
 import io.github.yamichi77.aura3dmaps.ar.PinDeclutter
 import io.github.yamichi77.aura3dmaps.ar.relativeBearing
@@ -60,15 +62,11 @@ internal suspend fun runArDiagnosis(
             if (ready != null) {
                 val frame = ar.projection.value ?: ready
                 val labels = frame.pins.visible.map { it.id }.toSet()
-                val dots = frame.pins.dots.map { it.id }.toSet()
                 withContext(Dispatchers.Default) {
+                    Log.i(TAG, frame.pinCountFields())
                     // Per-pin logging for the full feed stalled the main thread on the Tokyo demo.
-                    frame.placements.filter { it.id in labels || it.id in DemoDataset.TOKYO_AR_LANDMARK_IDS }.forEach { pin ->
-                        val display = when (pin.id) {
-                            in labels -> "label"
-                            in dots -> "dot"
-                            else -> "omitted"
-                        }
+                    frame.pins.visible.forEach { pin ->
+                        val display = if (pin.clusterMembers.isEmpty()) "label" else "cluster"
                         Log.i(TAG, "pin name=${pin.poi.name} bearing=${pin.bearingDegrees.fmt()} distance=${pin.trueDistanceMeters.fmt()} " +
                             "elevation=${pin.elevationDegrees.fmt()} render=${(pin.position - frame.input.eye).length().fmt()} " +
                             "head=${pin.headSizeMeters.fmt()} display=$display")
@@ -81,13 +79,13 @@ internal suspend fun runArDiagnosis(
                 for ((id, bearing, distance) in landmarks) {
                     val pin = frame.placements.firstOrNull { it.id == id }
                     check(pin?.poi?.name ?: id, pin != null && abs(relativeBearing(pin.bearingDegrees, bearing)) <= 8.0 &&
-                        abs(pin.trueDistanceMeters - distance) <= 600.0 && pin.id in labels + dots,
+                        abs(pin.trueDistanceMeters - distance) <= 600.0 && pin.id in labels,
                         "id=$id height=${pin?.poi?.heightMeters} " +
                             "bearing=${pin?.bearingDegrees?.fmt()} distance=${pin?.trueDistanceMeters?.fmt()}")
                 }
-                check("declutter", labels.size <= PinDeclutter.MAX_VISIBLE && dots.size <= PinDeclutter.MAX_DOTS &&
+                check("declutter", labels.size <= PinDeclutter.MAX_VISIBLE &&
                     frame.placements.size <= ArPipeline.MAX_CANDIDATES,
-                    "labels=${labels.size} dots=${dots.size} projected=${frame.placements.size}")
+                    "labels=${labels.size} projected=${frame.placements.size}")
                 Log.i(TAG, "artest BEGIN 今から最長20秒、札を正面に捉え、括弧が出る位置で頭を止めてください")
                 val initialLock = withTimeoutOrNull(20_000) { ar.presentation.first { it.lockedPinId != null } }?.lockedPinId
                 fun markPositions() = compassMarks.visibleEntities.mapValues { (_, mark) -> mark.getPose(Space.ACTIVITY).translation }
@@ -125,6 +123,14 @@ internal suspend fun runArDiagnosis(
         changes.cancelAndJoin()
         Log.i(TAG, "artest done pass=$pass fail=$fail")
     }
+}
+
+internal fun ArProjectionFrame.pinCountFields(): String {
+    val counts = placements.groupingBy { it.poi.categoryName() }.eachCount().toSortedMap()
+    val sizes = pins.visible.map { it.clusterMembers.size }.filter { it > 0 }
+    return "pinCounts feed=${input.pins.size} eligible=${eligibleCounts.values.sum()} " +
+        "eligibleCategories=${eligibleCounts.toSortedMap()} projected=${placements.size} projectedCategories=$counts " +
+        "labels=${pins.visible.size} clusters=${sizes.size} clusterSizes=$sizes"
 }
 
 internal class ArCompassTurn(initialYaw: Double?) {

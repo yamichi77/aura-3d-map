@@ -1,6 +1,5 @@
 package io.github.yamichi77.aura3dmaps.ar.scene
 
-import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import androidx.compose.runtime.mutableFloatStateOf
@@ -18,45 +17,29 @@ import androidx.xr.scenecore.scene
 import io.github.yamichi77.aura3dmaps.ar.ArHiddenReason
 import io.github.yamichi77.aura3dmaps.ar.ArPinPlacement
 import io.github.yamichi77.aura3dmaps.ar.ArSafety
-import io.github.yamichi77.aura3dmaps.ar.ArPinColor
 import io.github.yamichi77.aura3dmaps.ar.ArPinVisual
 import io.github.yamichi77.aura3dmaps.ar.ArPresentation
 import io.github.yamichi77.aura3dmaps.ar.PinDeclutter
-import io.github.yamichi77.aura3dmaps.diorama.geometry.MeshPalette
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
+import io.github.yamichi77.aura3dmaps.data.pins.isShownIn
 import io.github.yamichi77.aura3dmaps.diorama.geometry.Vec3
-import io.github.yamichi77.aura3dmaps.diorama.geometry.mesh
-import io.github.yamichi77.aura3dmaps.diorama.scene.MeshLayerEntity
-import io.github.yamichi77.aura3dmaps.diorama.scene.pack
-import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
-import io.github.yamichi77.aura3dmaps.diorama.scene.toVector3
 import io.github.yamichi77.aura3dmaps.diorama.scene.yawPose
 import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanel
 import io.github.yamichi77.aura3dmaps.diorama.ui.TablePanelDensity
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumTransitionMillis
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.min
 
 internal class ArPinLayer(
     private val session: Session,
     private val owners: View,
-    private val vertexColors: Boolean,
     private val diagnose: Boolean,
     private val onSelect: (String) -> Unit,
 ) {
     private val scene = session.scene
     private val root = Entity.create(session, "AR world pins", parent = scene.activitySpace).apply { setEnabled(false) }
     private val slots = mutableListOf<Slot>()
-    private val dots = MeshLayerEntity(session, root)
-    private var wantedDots = emptyList<Dot>()
-    private var uploadedDots = emptyList<Dot>()
-    private var dotsAlpha = 0f
-    private var dotsMayRender = false
-    private var dotMotion = MotionState.NO_FIX
-    private var hiddenDots = emptySet<String>()
     private var anchor: Anchor? = null
     private var anchorSpace: AnchorSpace? = null
     private var anchorStarted = 0L
@@ -90,7 +73,6 @@ internal class ArPinLayer(
                 anchor?.state?.value?.trackingState == TrackingState.TRACKING
             if (poised) {
                 if (!anchorLogged) {
-                    dots.entity?.setPose(scene.perceptionSpace.transformPoseTo(Pose.Identity, existing))
                     Log.i("Aura3dAr", "anchor PASS tracked=1")
                     anchorLogged = true
                 }
@@ -137,6 +119,7 @@ internal class ArPinLayer(
         quantumArrivals: Map<String, Long>,
         directInput: Boolean,
         motion: MotionState,
+        groups: Set<PinDisplayGroup>,
         now: Long,
         deltaMillis: Long,
     ) {
@@ -147,9 +130,6 @@ internal class ArPinLayer(
             root.setEnabled(visible)
         }
         if (!visible) {
-            wantedDots = emptyList()
-            dotsAlpha = 0f
-            dotsMayRender = false
             slots.forEach(Slot::hide)
             warmSlot()
             return
@@ -158,14 +138,16 @@ internal class ArPinLayer(
 
         val updatePose = lastBillboardMillis == Long.MIN_VALUE || now - lastBillboardMillis >= 33
         if (updatePose) lastBillboardMillis = now
-        val wanted = presentation.visuals.visible.filterNot { it.placement.id in suppressed }
+        fun shouldShow(pin: ArPinPlacement) = pin.id !in suppressed && pin.poi.isShownIn(groups) &&
+            pin.clusterMembers.all { it.poi.isShownIn(groups) }
+        val wanted = presentation.visuals.visible.filter { shouldShow(it.placement) }
         val byId = wanted.associateBy { it.placement.id }
         val reserved = slots.mapNotNullTo(mutableSetOf()) { it.visual.value?.placement?.id }
         for (slot in slots) {
             val current = slot.visual.value ?: continue
             val id = current.placement.id
             val target = byId[id]
-            if (id in suppressed) slot.hide()
+            if (!shouldShow(current.placement)) slot.hide()
             else if (target != null) slot.update(target, presentation.eye, parent, directInput, quantumArrivals[id], updatePose, now, deltaMillis)
             else {
                 val relative = current.placement.position - presentation.eye
@@ -188,74 +170,10 @@ internal class ArPinLayer(
             }
         }
 
-        if (updatePose || dotMotion != motion || hiddenDots != suppressed) {
-            dotMotion = motion
-            hiddenDots = suppressed.toSet()
-            wantedDots = presentation.visuals.dots.filterNot { it.placement.id in suppressed }.map { dot ->
-                Dot(dot.placement.id, dot.placement.position, dot.placement.headSizeMeters * (0.6 / 2.2) / 2,
-                    dot.style.color, dot.opacity)
-            }
-            checkDotVisibility()
-        }
-        val fadeDelta = deltaMillis / 300f
-        dotsAlpha = (dotsAlpha + if (wantedDots.isEmpty() || !dotsMayRender) -fadeDelta else fadeDelta).coerceIn(0f, 1f)
-        dots.entity?.setAlpha(dotsAlpha)
-        updateDotVisibility()
-    }
-
-    suspend fun animateDotMesh() {
-        while (true) {
-            val start = SystemClock.elapsedRealtime()
-            val wanted = wantedDots
-            val parent = anchorSpace
-            if (wanted != uploadedDots && (wanted.isNotEmpty() || dotsAlpha == 0f)) {
-                val parts = withContext(Dispatchers.Default) { dotsMesh(wanted) }
-                if (anchorSpace === parent) {
-                    val pose = if (parent != null) scene.perceptionSpace.transformPoseTo(Pose.Identity, parent) else Pose.Identity
-                    dots.replace(parts, pose)
-                    uploadedDots = wanted
-                    checkDotVisibility()
-                    dots.entity?.setAlpha(dotsAlpha)
-                    updateDotVisibility()
-                }
-            }
-            delay((500 - (SystemClock.elapsedRealtime() - start)).coerceAtLeast(1))
-        }
-    }
-
-    private fun dotsMesh(dots: List<Dot>) = mesh {
-        for (dot in dots) {
-            val point = dot.position
-            val up = Vec3(0.0, dot.radius, 0.0)
-            val x = Vec3(dot.radius, 0.0, 0.0)
-            val z = Vec3(0.0, 0.0, dot.radius)
-            val color = dot.color.meshColor().withAlpha(dot.opacity.toDouble())
-            for (axis in listOf(x, z)) {
-                quad(point + up, point - axis, point - up, point + axis, color)
-                quad(point + up, point + axis, point - up, point - axis, color)
-            }
-        }
-    }.pack(vertexColors, fallbackAlphaLimit = dots.minOfOrNull(Dot::opacity) ?: 1f)
-
-    private fun checkDotVisibility() {
-        // If the walking mask changed, the old buffer may still carry bright geometry.
-        val current = wantedDots.associateBy(Dot::id)
-        dotsMayRender = uploadedDots.all { previous ->
-            previous.id !in hiddenDots &&
-                (current[previous.id]?.opacity ?: if (dotMotion == MotionState.WALKING) 0f else 1f) >= previous.opacity
-        }
-    }
-
-    private fun updateDotVisibility() {
-        dots.entity?.let {
-            val show = enabled && dotsAlpha > 0f && dotsMayRender
-            if (it.isEnabled(includeParents = false) != show) it.setEnabled(show)
-        }
     }
 
     fun dispose() {
         slots.forEach { it.panel.dispose() }
-        dots.dispose()
         root.dispose()
         anchorSpace?.dispose()
         anchor?.detach()
@@ -325,16 +243,4 @@ internal class ArPinLayer(
             clickable.value = false
         }
     }
-
-    private data class Dot(val id: String, val position: Vec3, val radius: Double, val color: ArPinColor, val opacity: Float)
-}
-
-internal fun ArPinColor.meshColor() = when (this) {
-    ArPinColor.CYAN -> MeshPalette.cyan
-    ArPinColor.TEAL -> MeshPalette.teal
-    ArPinColor.BLUE -> MeshPalette.blue
-    ArPinColor.GREEN -> MeshPalette.green
-    ArPinColor.AMBER -> MeshPalette.amber
-    ArPinColor.VIOLET -> MeshPalette.violet
-    ArPinColor.MAGENTA -> MeshPalette.magenta
 }

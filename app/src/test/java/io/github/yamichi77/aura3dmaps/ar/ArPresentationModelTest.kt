@@ -13,25 +13,42 @@ class ArPresentationModelTest {
     private val north = NorthEstimate(0.0, 8.0)
 
     @Test
-    fun declutterUsesDistanceBonusesAndOverlapsAcrossNorth() {
-        val near = placement("near", 359.0, elevation = 2.0, distance = 100.0, importance = 0.6)
-        val far = placement("far", 4.0, elevation = 6.0, distance = 1_000.0, importance = 0.9)
-        assertEquals(DeclutteredPins(listOf(near), listOf(far)), PinDeclutter.select(listOf(far, near)))
+    fun groupsAtSixDegreesAcrossNorthAndUsesTheHighestScoreAsTheSeed() {
+        val seed = placement("seed", 359.0, distance = 100.0, importance = 0.8)
+        val onEdge = placement("edge", 5.0, distance = 1_000.0, importance = 0.9)
+        val inside = placement("inside", 0.0, elevation = 5.0, importance = 0.6)
+        val outside = placement("outside", 5.01, importance = 0.2)
 
-        val user = placement("user", 0.0, elevation = 2.0, distance = 10_000.0, category = PoiCategory.USER)
-        val distinctElevation = placement("high", 0.0, elevation = 10.1)
-        val result = PinDeclutter.select(listOf(user, near, far, distinctElevation), selectedPinId = far.id)
-        assertEquals(listOf(far, distinctElevation), result.visible)
-        assertEquals(listOf(user, near), result.dots)
-        assertEquals(listOf(user, distinctElevation), PinDeclutter.select(listOf(near, user, distinctElevation)).visible)
+        val visible = PinDeclutter.select(listOf(outside, onEdge, inside, seed)).visible
+        val grouped = visible.first()
+        assertEquals(seed.poi, grouped.poi)
+        assertEquals(setOf(seed, onEdge, inside), grouped.clusterMembers.toSet())
+        assertEquals(outside, visible.last())
+        assertEquals(listOf(seed, onEdge), PinDeclutter.select(listOf(onEdge, seed)).visible)
     }
 
     @Test
-    fun capsLabelsAtSixteen() {
-        val pins = List(18) { placement("pin-$it", it * 20.0, importance = (it + 1) / 18.0) }
-        val result = PinDeclutter.select(pins)
-        assertEquals(pins.takeLast(16).reversed(), result.visible)
-        assertTrue(result.dots.isEmpty())
+    fun selectedClusterMemberGetsAnIndividualHighlightedBillboard() {
+        val pins = List(4) { placement("pin-$it", it.toDouble(), importance = 1.0 - 0.1 * it) }
+        val cluster = PinDeclutter.select(pins).visible.single()
+        val list = ArClusterList(cluster.id, cluster.clusterMembers)
+        val member = checkNotNull(list.member("pin-3"))
+        assertNull(list.member("missing"))
+        val selection = PinDeclutter.select(pins, selectedPinId = member.id)
+        val visual = ArSafety.filter(selection, MotionState.STOPPED, true, north, origin, 0.0,
+            selectedPinId = member.id).visible.first()
+        assertEquals(member, visual.placement)
+        assertTrue(visual.placement.clusterMembers.isEmpty())
+        assertTrue(visual.isSelected)
+        assertEquals(ArPinColor.MAGENTA, visual.style.color)
+    }
+
+    @Test
+    fun capsLabelsAtFortyAndKeepsPersonalPinsOutOfClusters() {
+        val pins = List(42) { placement("pin-$it", it * 8.0, importance = (it + 1) / 42.0) }
+        val personal = placement("user", 0.0, category = PoiCategory.USER, importance = 1.0)
+        val result = PinDeclutter.select(pins + personal)
+        assertEquals(listOf(personal) + pins.takeLast(39).reversed(), result.visible)
     }
 
     @Test
@@ -53,9 +70,9 @@ class ArPresentationModelTest {
     }
 
     @Test
-    fun safetyHidesLabelsAndDotsForFastLostTrackingAndUnsetNorth() {
+    fun safetyHidesLabelsForFastLostTrackingAndUnsetNorth() {
         val pin = placement("pin", 0.0)
-        val pins = DeclutteredPins(listOf(pin), listOf(pin))
+        val pins = DeclutteredPins(listOf(pin))
         assertEquals(
             ArSafetyResult(ArHiddenReason.FAST),
             ArSafety.filter(pins, MotionState.FAST, false, null, origin, 0.0),
@@ -75,8 +92,8 @@ class ArPresentationModelTest {
         val center = placement("center", 102.0, 2.99, uncertainty = 10.01)
         val above = placement("above", 90.0, 3.01, category = PoiCategory.STATION)
         val side = placement("side", 102.01, 0.0)
-        val dot = placement("dot", 88.0, 2.0)
-        val pins = DeclutteredPins(listOf(center, above, side), listOf(dot))
+        val cluster = placement("cluster", 88.0, 2.0).copy(clusterMembers = listOf(center, above, side))
+        val pins = DeclutteredPins(listOf(center, above, side, cluster))
 
         val result = ArSafety.filter(pins, MotionState.WALKING, true, north, origin, -90.0, center.id, center.id)
         val (centerVisual, aboveVisual, sideVisual) = result.visible
@@ -85,8 +102,8 @@ class ArPresentationModelTest {
         assertTrue(centerVisual.isLocked)
         assertTrue(centerVisual.isSelected)
         assertEquals(ArPinStyle(ArPinColor.MAGENTA, dashed = true), centerVisual.style)
-        assertEquals(0.3f, result.dots.single().opacity)
-        assertFalse(result.dots.single().showLabel)
+        assertEquals(0.3f, result.visible.last().opacity)
+        assertFalse(result.visible.last().showLabel)
         assertEquals(ArPinStyle(ArPinColor.TEAL, dashed = false), aboveVisual.style)
         for (visual in listOf(aboveVisual, sideVisual)) {
             assertEquals(1f, visual.opacity)
@@ -102,16 +119,13 @@ class ArPresentationModelTest {
         val leftEdge = placement("left", 340.0)
         val rightEdge = placement("right", 10.0, elevation = 25.0)
         val outside = placement("outside", 10.01)
-        val dot = placement("dot", 0.0)
-        val pins = DeclutteredPins(listOf(selected, leftEdge, rightEdge, outside), listOf(dot))
+        val pins = DeclutteredPins(listOf(selected, leftEdge, rightEdge, outside))
 
         val open = ArSafety.filter(pins, MotionState.STOPPED, true, north, origin, 0.0,
             selectedPinId = selected.id, cardBearingDegrees = 355.0)
         assertEquals(listOf(1f, 0.3f, 0.3f, 1f), open.visible.map { it.opacity })
         assertEquals(listOf(true, false, false, true), open.visible.map { it.showLabel })
-        assertEquals(0.3f, open.dots.single().opacity)
         val closed = ArSafety.filter(pins, MotionState.STOPPED, true, north, origin, 0.0)
         assertTrue(closed.visible.all { it.opacity == 1f && it.showLabel })
-        assertEquals(1f, closed.dots.single().opacity)
     }
 }

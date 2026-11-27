@@ -34,6 +34,7 @@ internal data class ArPinPlacement(
     val headSizeMeters: Double,
     val uncertaintyDegrees: Double,
     val elevationSource: ElevationSource,
+    val clusterMembers: List<ArPinPlacement> = emptyList(),
 )
 
 internal object ArProjection {

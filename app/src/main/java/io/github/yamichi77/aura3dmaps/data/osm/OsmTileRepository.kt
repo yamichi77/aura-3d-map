@@ -100,11 +100,15 @@ class OsmTileRepository(
             }
             return TileResult(MapFeatures(), TileSource.NONE, TileFailure.OFFLINE)
         }
-        val file = File(filesDir, path)
-        val cached = if (file.isFile) optionalData { file.inputStream().use(MapFeaturesCodec::readGzip) } else null
-        if (cached != null && file.isFresh(clock.nowMillis(), MAX_AGE_MILLIS)) {
-            return TileResult(cached, TileSource.CACHE)
+        // The expanded POI query needs to run even if an older, smaller result is still fresh.
+        val file = File(filesDir, if (kind == OsmTileKind.POI) path.replace("osm/poi/", "osm/poi-v2/") else path)
+        suspend fun readCache(cache: File) =
+            if (cache.isFile) optionalData { cache.inputStream().use(MapFeaturesCodec::readGzip) } else null
+        val current = readCache(file)
+        if (current != null && file.isFresh(clock.nowMillis(), MAX_AGE_MILLIS)) {
+            return TileResult(current, TileSource.CACHE)
         }
+        val cached = current ?: if (kind == OsmTileKind.POI) readCache(File(filesDir, path)) else null
         fun fallback(failure: TileFailure) = TileResult(
             cached ?: MapFeatures(), if (cached == null) TileSource.NONE else TileSource.CACHE, failure,
         )

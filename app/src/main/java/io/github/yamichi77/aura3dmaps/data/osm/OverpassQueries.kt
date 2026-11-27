@@ -1,5 +1,6 @@
 package io.github.yamichi77.aura3dmaps.data.osm
 
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.RoadClass
 import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
@@ -14,13 +15,15 @@ object OverpassQueries {
     internal val towers = setOf("tower", "communications_tower")
 
     private const val named = "[name]"
+    private const val japaneseName = """["name:ja"]"""
     private val poiFilters = listOf(
         """[tourism~"^(attraction|museum|gallery)$"]""", "[historic]", "[wikipedia]", "[wikidata]",
         regexFilter("man_made", towers), "[railway=station]", "[public_transport=station]",
         "[amenity=place_of_worship]", "[leisure=park]",
-    ).map { "$it$named" } + listOf(
-        "[building][name][height]", """[building][name]["building:levels"]""", "[building][name][wikipedia]",
-    )
+        regexFilter("amenity", NearbyPoiCategory.foodAmenities + NearbyPoiCategory.publicAmenities),
+        regexFilter("tourism", NearbyPoiCategory.lodgingTourism), "[shop]",
+        "[building][height]", """[building]["building:levels"]""",
+    ).flatMap { listOf("$it$named", "$it$japaneseName") }
 
     fun poiTile(key: TileKey): String {
         require(key.z == 14)

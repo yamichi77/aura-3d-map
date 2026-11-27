@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.data.osm
 
 import io.github.yamichi77.aura3dmaps.data.model.AreaKind
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.RoadClass
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.geo.TileKey
@@ -56,7 +57,7 @@ class OverpassParserTest {
     }
 
     @Test
-    fun filtersLinearAndRetailFeaturesEvenWhenTheyHaveWikipediaArticles() {
+    fun filtersLinearFeaturesEvenWhenTheyHaveWikipediaArticles() {
         fun classify(id: String, tags: Map<String, String>) =
             PoiClassifier.classify(id, LatLng(0.0, 0.0), mapOf("name" to "試験", "wikipedia" to "ja:試験") + tags)
         val excluded = listOf(
@@ -66,22 +67,38 @@ class OverpassParserTest {
             "osm:way:4" to mapOf("highway" to "primary"),
             "osm:way:5" to mapOf("railway" to "subway"),
             "osm:way:6" to mapOf("waterway" to "river"),
-            "osm:node:7" to mapOf("amenity" to "cafe", "height" to "39.9"),
-            "osm:node:8" to mapOf("amenity" to "restaurant", "cuisine" to "ramen"),
-            "osm:node:9" to mapOf("shop" to "convenience", "wikipedia" to "", "height" to "50"),
         )
         excluded.forEach { (id, tags) -> assertNull(id, classify(id, tags)) }
         val kept = listOf(
             mapOf("railway" to "station") to PoiCategory.STATION,
             mapOf("man_made" to "tower") to PoiCategory.TOWER,
             mapOf("amenity" to "place_of_worship") to PoiCategory.TEMPLE_SHRINE,
-            mapOf("shop" to "department_store", "building" to "retail", "height" to "40") to PoiCategory.LANDMARK,
         )
         kept.forEach { (tags, category) ->
             val poi = checkNotNull(classify("osm:way:10", tags))
             assertEquals(category, poi.category)
             assertTrue(PoiClassifier.isArCandidate(poi))
         }
+    }
+
+    @Test
+    fun namedVenuesKeepTheirCategoriesInTheExistingCacheFormat() {
+        val features = OverpassParser.parsePois("""
+            {"elements":[
+              {"type":"node","id":1,"lat":0,"lon":0,"tags":{"amenity":"cafe","name:ja":"喫茶店","wikipedia":"ja:喫茶店"}},
+              {"type":"node","id":2,"lat":0,"lon":0,"tags":{"shop":"convenience","name":"コンビニ"}},
+              {"type":"node","id":3,"lat":0,"lon":0,"tags":{"tourism":"hotel","name":"ホテル"}},
+              {"type":"node","id":4,"lat":0,"lon":0,"tags":{"amenity":"hospital","name":"病院"}},
+              {"type":"node","id":5,"lat":0,"lon":0,"tags":{"amenity":"bar"}}
+            ]}
+        """.trimIndent())
+        val cached = MapFeaturesCodec.decode(MapFeaturesCodec.encode(features))
+        assertEquals(features, cached)
+        assertEquals(listOf(NearbyPoiCategory.FOOD, NearbyPoiCategory.SHOP, NearbyPoiCategory.LODGING, NearbyPoiCategory.PUBLIC),
+            cached.pois.map { it.nearbyCategory })
+        assertTrue(cached.pois.all(PoiClassifier::isArCandidate))
+        assertEquals(0.35, cached.pois.first().importance, 0.001)
+        assertEquals(0.25, cached.pois[1].importance, 0.001)
     }
 
     @Test
@@ -121,9 +138,10 @@ class OverpassParserTest {
         val query = OverpassQueries.poiTile(TileKey(14, 14552, 6451))
         assertTrue(query.startsWith("[out:json][timeout:60];"))
         assertTrue(query.contains("node[railway=station][name]"))
-        assertTrue(query.contains("[building][name][height]"))
-        assertTrue(query.contains("""[building][name]["building:levels"]"""))
-        assertTrue(query.contains("[building][name][wikipedia]"))
+        assertTrue(query.contains("[building][height][name]"))
+        assertTrue(query.contains("""[building]["building:levels"][name]"""))
+        assertTrue(query.contains("""[shop]["name:ja"]"""))
+        for (kind in listOf("cafe", "hospital", "hotel")) assertTrue(query.contains(kind))
         assertFalse(query.contains("[building][name]("))
         assertFalse(query.contains("[~"))
         assertTrue(query.contains("out body;"))

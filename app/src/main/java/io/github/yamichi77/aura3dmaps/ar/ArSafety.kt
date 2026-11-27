@@ -1,6 +1,8 @@
 package io.github.yamichi77.aura3dmaps.ar
 
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.model.Poi
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
 import io.github.yamichi77.aura3dmaps.heading.HeadingAxes
 import io.github.yamichi77.aura3dmaps.heading.NorthEstimate
 import io.github.yamichi77.aura3dmaps.location.MotionState
@@ -9,7 +11,11 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 internal enum class ArHiddenReason { FAST, TRACKING_LOST, NO_NORTH }
-internal enum class ArPinColor { CYAN, TEAL, BLUE, GREEN, AMBER, VIOLET, MAGENTA }
+internal enum class ArPinColor(val rgb: Int) {
+    CYAN(0x7FDBFF), TEAL(0x9FE1CB), BLUE(0xB5D4F4), GREEN(0x7FFFB0), AMBER(0xFFC66E),
+    VIOLET(0xC9A7FF), MAGENTA(0xFF7AD9), CORAL(0xFF826C), LIME(0xDFFF70), INDIGO(0x8796FF),
+    AQUA(0x60FCF0), PEARL(0xF4FDFF),
+}
 
 internal data class ArPinStyle(val color: ArPinColor, val dashed: Boolean)
 
@@ -25,7 +31,6 @@ internal data class ArPinVisual(
 internal data class ArSafetyResult(
     val hiddenReason: ArHiddenReason? = null,
     val visible: List<ArPinVisual> = emptyList(),
-    val dots: List<ArPinVisual> = emptyList(),
 )
 
 internal object ArSafety {
@@ -53,7 +58,7 @@ internal object ArSafety {
         }
         if (reason != null) return ArSafetyResult(hiddenReason = reason)
 
-        fun visual(pin: ArPinPlacement, dot: Boolean): ArPinVisual {
+        fun visual(pin: ArPinPlacement): ArPinVisual {
             val relative = pin.position - eye
             val selected = pin.id == selectedPinId
             val dimmed = (motion == MotionState.WALKING && inWalkingCenter(relative, headYawDegrees)) ||
@@ -61,19 +66,16 @@ internal object ArSafety {
             return ArPinVisual(
                 pin,
                 opacity = if (dimmed) DIMMED_OPACITY else 1f,
-                showLabel = !dot && !dimmed,
-                isLocked = !dot && pin.id == lockedPinId,
+                showLabel = !dimmed,
+                isLocked = pin.id == lockedPinId,
                 isSelected = selected,
                 style = ArPinStyle(
-                    color = if (selected) ArPinColor.MAGENTA else color(pin.poi.category),
+                    color = if (selected) ArPinColor.MAGENTA else pinColor(pin.poi),
                     dashed = pin.uncertaintyDegrees > 10.0,
                 ),
             )
         }
-        return ArSafetyResult(
-            visible = pins.visible.map { visual(it, dot = false) },
-            dots = pins.dots.map { visual(it, dot = true) },
-        )
+        return ArSafetyResult(visible = pins.visible.map(::visual))
     }
 
     fun nearCardPin(relative: Vec3, cardBearingDegrees: Double?): Boolean {
@@ -91,7 +93,15 @@ internal object ArSafety {
         return abs(relativeBearing(bearing, HeadingAxes.YAW_TO_CLOCKWISE * yaw)) <= WALKING_CENTER_DEGREES
     }
 
-    private fun color(category: PoiCategory): ArPinColor = when (category) {
+}
+
+internal fun pinColor(poi: Poi): ArPinColor = when (poi.nearbyCategory) {
+    NearbyPoiCategory.FOOD -> ArPinColor.CORAL
+    NearbyPoiCategory.SHOP -> ArPinColor.LIME
+    NearbyPoiCategory.LODGING -> ArPinColor.INDIGO
+    NearbyPoiCategory.PUBLIC -> ArPinColor.AQUA
+    NearbyPoiCategory.WIKI -> ArPinColor.PEARL
+    null -> when (poi.category) {
         PoiCategory.STATION -> ArPinColor.TEAL
         PoiCategory.TEMPLE_SHRINE, PoiCategory.MUSEUM -> ArPinColor.BLUE
         PoiCategory.PARK -> ArPinColor.GREEN

@@ -3,6 +3,7 @@ package io.github.yamichi77.aura3dmaps.app
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import io.github.yamichi77.aura3dmaps.ar.nextFloorOffset
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
 import io.github.yamichi77.aura3dmaps.heading.HeadPose
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloController
 import io.github.yamichi77.aura3dmaps.geo.LatLng
@@ -29,7 +30,8 @@ class ModeController(
     private val persistMode: Boolean = true,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
-        AppState(mode = startMode ?: settings.lastMode, floorOffsetMeters = settings.floorOffsetMeters),
+        AppState(mode = startMode ?: settings.lastMode, floorOffsetMeters = settings.floorOffsetMeters,
+            visiblePinGroups = settings.visiblePinGroups),
     )
     val state: StateFlow<AppState> = mutableState.asStateFlow()
 
@@ -90,6 +92,13 @@ class ModeController(
         val offset = nextFloorOffset(state.value.floorOffsetMeters)
         settings.floorOffsetMeters = offset
         mutableState.update { it.copy(floorOffsetMeters = offset) }
+    }
+
+    internal fun togglePinGroup(group: PinDisplayGroup) {
+        val visible = state.value.visiblePinGroups
+        val next = if (group in visible) visible - group else visible + group
+        settings.visiblePinGroups = next
+        mutableState.update { it.copy(visiblePinGroups = next) }
     }
 
     internal fun updateElevationStatus(source: String?) {

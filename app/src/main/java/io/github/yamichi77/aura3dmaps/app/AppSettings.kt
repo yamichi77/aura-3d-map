@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.app
 
 import android.content.Context
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
 
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("aura_3d_maps", Context.MODE_PRIVATE)
@@ -15,6 +16,13 @@ class AppSettings(context: Context) {
             require(value in floorOffsetsMeters)
             prefs.edit().putInt("floor_offset_meters", value).apply()
         }
+
+    var visiblePinGroups: Set<PinDisplayGroup>
+        get() {
+            val saved = prefs.getStringSet("visible_pin_groups", null) ?: return PinDisplayGroup.all
+            return PinDisplayGroup.entries.filterTo(mutableSetOf()) { it.name in saved }
+        }
+        set(value) = prefs.edit().putStringSet("visible_pin_groups", value.mapTo(mutableSetOf()) { it.name }).apply()
 
     // Persistence follows aura-walk-info/safety/SafetyNotice.kt.
     var noticeShown: Boolean

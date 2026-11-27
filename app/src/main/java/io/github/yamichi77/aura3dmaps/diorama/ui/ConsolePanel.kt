@@ -12,12 +12,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yamichi77.aura3dmaps.app.AppMode
 import io.github.yamichi77.aura3dmaps.app.AppState
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
 import io.github.yamichi77.aura3dmaps.diorama.scene.HoloViewState
 import io.github.yamichi77.aura3dmaps.diorama.scene.displayCenter
 import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.location.MotionState
 import io.github.yamichi77.aura3dmaps.ui.hud.HudIcon
 import io.github.yamichi77.aura3dmaps.ui.hud.ModeStatusLine
+import io.github.yamichi77.aura3dmaps.ui.hud.PinGroupButtons
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumButton
 import io.github.yamichi77.aura3dmaps.ui.hud.QuantumLabeledButton
 import io.github.yamichi77.aura3dmaps.ui.theme.HoloPalette
@@ -36,8 +38,10 @@ internal fun ConsolePanel(
     state: AppState,
     onAction: (ConsoleAction) -> Unit,
     realSpaceNorthMissing: Boolean = false,
+    onToggleGroup: (PinDisplayGroup) -> Unit = {},
 ) {
-    Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
         ConsoleAction.entries.forEach { action ->
             when (action) {
                 ConsoleAction.CURRENT_LOCATION -> QuantumLabeledButton(action.label, HudIcon.LOCATION) { onAction(action) }
@@ -60,6 +64,8 @@ internal fun ConsolePanel(
             if (realSpaceNorthMissing) Text("実空間ピン: 方位未設定", color = HoloPalette.amber,
                 fontSize = 12.sp, lineHeight = 12.sp)
         }
+        }
+        PinGroupButtons(state.visiblePinGroups, onToggleGroup)
     }
 }
 

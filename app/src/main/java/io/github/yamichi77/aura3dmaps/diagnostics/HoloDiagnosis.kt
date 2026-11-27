@@ -81,10 +81,10 @@ internal suspend fun runHoloDiagnosis(
                     it.flatShownMs, it.riseStartMs, it.completeMs)
             }.orEmpty()
             Log.i(PROBE_TAG, String.format(Locale.ROOT,
-                "holotest step=%s build=%.2f upload=%.2f layerMax=%.2f triangles=%d skippedBuildings=%d frameP95=%.2f frameMax=%.2f%s %s",
+                "holotest step=%s build=%.2f upload=%.2f layerMax=%.2f triangles=%d skippedBuildings=%d pins=%d clusters=%d frameP95=%.2f frameMax=%.2f%s %s",
                 name, if (updated) stats.buildMillis else 0.0, if (updated) stats.uploadMillis else 0.0,
                 if (updated) stats.maxLayerMillis else 0.0, stats.triangles, stats.geometry.skippedBuildings,
-                frame.p95, frame.max, panFields, if (stepPassed) "PASS" else "FAIL"))
+                stats.inRangePins, stats.clusters, frame.p95, frame.max, panFields, if (stepPassed) "PASS" else "FAIL"))
             return true
         } catch (error: CancellationException) {
             throw error

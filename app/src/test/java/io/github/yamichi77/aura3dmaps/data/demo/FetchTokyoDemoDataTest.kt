@@ -12,6 +12,10 @@ import io.github.yamichi77.aura3dmaps.data.osm.OsmTileKind
 import io.github.yamichi77.aura3dmaps.data.requestBytes
 import io.github.yamichi77.aura3dmaps.data.userAgent
 import io.github.yamichi77.aura3dmaps.data.writeAtomically
+import io.github.yamichi77.aura3dmaps.data.wiki.WikipediaGeoSearchClient
+import io.github.yamichi77.aura3dmaps.data.wiki.fetchWikipediaGeoSearch
+import io.github.yamichi77.aura3dmaps.data.wiki.parseWikipediaGeoSearch
+import io.github.yamichi77.aura3dmaps.geo.LatLng
 import io.github.yamichi77.aura3dmaps.geo.TileKey
 import io.github.yamichi77.aura3dmaps.geo.TileMath
 import java.io.File
@@ -44,7 +48,6 @@ class FetchTokyoDemoDataTest {
         assumeTrue(!projectPath.isNullOrBlank())
         val project = File(projectPath!!)
         val destination = project.resolve("app/src/main/assets/${DemoDataset.TOKYO_DIRECTORY}")
-        check(!destination.exists()) { "Tokyo demo assets already exist: $destination" }
         val staging = project.resolve("build/demo-download/t2b")
         val center = DemoDataset.TOKYO_CENTER
         val vectorKeys = TileMath.tilesCovering(center, 1_500.0, 14)
@@ -52,6 +55,10 @@ class FetchTokyoDemoDataTest {
         val agent = userAgent(BuildConfig.VERSION_NAME)
 
         runBlocking {
+            if (destination.isDirectory) {
+                refreshPois(destination, center, agent)
+                return@runBlocking
+            }
             val paths = mutableListOf<String>()
             val metadata = staging.resolve("mvt/tilejson.json")
             if (!metadata.isFile) {
@@ -85,6 +92,9 @@ class FetchTokyoDemoDataTest {
                 }
                 paths += path
             }
+            val wikiPath = WikipediaGeoSearchClient.ASSET_PATH
+            saveWikipedia(staging.resolve(wikiPath), center, agent)
+            paths += wikiPath
             val attributionBytes = destination.resolveSibling("ATTRIBUTION.txt").length()
             val requiredBytes = paths.sumOf { staging.resolve(it).length() } + attributionBytes
             assertTrue("Required Tokyo demo tiles use $requiredBytes bytes", requiredBytes <= MAX_BYTES)
@@ -95,8 +105,66 @@ class FetchTokyoDemoDataTest {
             for (path in paths) staging.resolve(path).copyTo(ready.resolve(path).toFile())
             Files.move(ready, destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
             val bytes = paths.sumOf { destination.resolve(it).length() } + attributionBytes
-            println("Tokyo demo: ${vectorKeys.size} MVT, ${demKeys.size} DEM, ${paths.size - vectorKeys.size - demKeys.size} Overpass, $bytes bytes")
+            println("Tokyo demo: ${vectorKeys.size} MVT, ${demKeys.size} DEM, " +
+                "${paths.count { it.startsWith("osm/") }} Overpass, $bytes bytes")
         }
+    }
+
+    private suspend fun refreshPois(destination: File, center: LatLng, agent: String) {
+        val wiki = destination.resolve(WikipediaGeoSearchClient.ASSET_PATH)
+        var bytes = destination.parentFile!!.walkTopDown().filter(File::isFile).sumOf(File::length)
+        assertTrue("Tokyo demo uses $bytes bytes", bytes <= MAX_BYTES)
+        try {
+            bytes += saveWikipedia(wiki, center, agent, MAX_BYTES - bytes + wiki.length())
+        } catch (e: IOException) {
+            println("Wikipedia GeoSearch: kept previous asset (${e.message})")
+        } catch (e: JSONException) {
+            println("Wikipedia GeoSearch: kept previous asset (${e.message})")
+        }
+        val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
+        val deadline = System.nanoTime() + Duration.ofMinutes(20).toNanos()
+        val kind = OsmTileKind.POI
+        val queue = ArrayDeque(TileMath.tilesCovering(center, 2_000.0, kind.zoom))
+        var updated = 0
+        while (queue.isNotEmpty() && remainingMillis(deadline) > 0) {
+            val key = queue.removeFirst()
+            val path = kind.assetPath(key)
+            val file = destination.resolve(path)
+            try {
+                val response = requestOverpass(client, agent, kind.query(key), remainingMillis(deadline))
+                val features = kind.parse(response)
+                val output = java.io.ByteArrayOutputStream().also { MapFeaturesCodec.writeGzip(features, it) }.toByteArray()
+                val nextBytes = bytes - file.length() + output.size
+                if (nextBytes <= MAX_BYTES) {
+                    file.writeAtomically { it.writeBytes(output) }
+                    bytes = nextBytes
+                    updated++
+                    println("Overpass $path: ${features.pois.size} POIs")
+                } else {
+                    println("Overpass $path: kept previous tile (8 MB budget)")
+                }
+                if (queue.isNotEmpty()) delay(minOf(2_000, remainingMillis(deadline)))
+            } catch (e: IOException) {
+                println("Overpass $path: ${e.message}")
+                queue.addLast(key)
+                delay(minOf(60_000, remainingMillis(deadline)))
+            } catch (e: JSONException) {
+                println("Overpass $path: ${e.message}")
+                queue.addLast(key)
+                delay(minOf(60_000, remainingMillis(deadline)))
+            }
+        }
+        println("Tokyo demo: refreshed $updated POI tiles, ${queue.size} timed out, $bytes bytes")
+    }
+
+    private suspend fun saveWikipedia(file: File, center: LatLng, agent: String, budget: Long = MAX_BYTES): Long {
+        val bytes = fetchWikipediaGeoSearch(center, agent)
+        val articles = parseWikipediaGeoSearch(bytes)
+        if (bytes.size > budget) throw IOException("8 MB budget")
+        val delta = bytes.size - file.length()
+        file.writeAtomically { it.writeBytes(bytes) }
+        println("Wikipedia GeoSearch: ${articles.size} articles")
+        return delta
     }
 
     private suspend fun fetchOverpass(

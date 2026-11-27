@@ -74,24 +74,25 @@ class MapPoiAreaRepositoryTest {
     }
 
     @Test
-    fun fallsBackToVectorPoisIfOverpassTileFailsAndOtherwisePrefersOverpassFeed() = runBlocking {
-        val vector = vectorTiles(mvtTile(mvtLayer("poi", mvtPoi("Vector Station", 2048, 2048))))
+    fun supplementsAnOverpassTileWithVectorPoisAndPrefersOsmForTheSamePin() = runBlocking {
+        val vector = vectorTiles(mvtTile(mvtLayer("poi", mvtPoi("Station", 2048, 2048),
+            mvtPoi("Cafe", 2055, 2055, mapOf("class" to "cafe", "subclass" to "cafe")))))
         var overpassAvailable = false
         val client = OverpassClient("test", transport = OverpassTransport { _, _, query ->
             if (query != OverpassQueries.poiTile(key)) """{"elements":[]}"""
             else {
                 if (!overpassAvailable) throw HttpStatusException(403)
                 """{"elements":[{"type":"node","id":7,"lat":${center.lat},"lon":${center.lng},
-                    "tags":{"name":"Overpass Station","railway":"station"}}]}"""
+                    "tags":{"name":"Station","railway":"station"}}]}"""
             }
         })
         val repo = PoiAreaRepository(OsmTileRepository(temporary.root, client, vectorTiles = vector))
-        val fallback = repo.poisAround(center).toList().last().single()
+        val fallback = repo.poisAround(center).toList().last().single { it.name == "Station" }
         assertEquals("mvt:14/8192/8192#0", fallback.id)
-        assertEquals("Vector Station", fallback.name)
         overpassAvailable = true
-        val original = repo.poisAround(center).toList().last().single()
-        assertEquals("osm:node:7", original.id)
+        val merged = repo.poisAround(center).toList().last()
+        assertEquals(listOf("Cafe", "Station"), merged.map { it.name })
+        assertEquals("osm:node:7", merged.single { it.name == "Station" }.id)
     }
 
     @Test
@@ -111,7 +112,8 @@ class MapPoiAreaRepositoryTest {
                     "datavalue":{"type":"quantity","value":{"amount":"+332.6","unit":"http://www.wikidata.org/entity/Q11573"}}
                 }}]}}}}"""
             })
-            val repo = PoiAreaRepository(OsmTileRepository(temporary.root, client, wikidata = wikidata))
+            val repo = PoiAreaRepository(OsmTileRepository(temporary.root, client, wikidata = wikidata,
+                vectorTiles = VectorTileRepository(temporary.root, "test", isOnline = { false })))
             val snapshots = repo.poisAround(center).onEach { pois ->
                 when (pois.singleOrNull()?.heightSource) {
                     HeightSource.OSM_TAG -> allowWikidata.complete(Unit)
@@ -125,7 +127,7 @@ class MapPoiAreaRepositoryTest {
     }
 
     @Test
-    fun towerUsesVectorHeightOnlyFromPreviouslyLoadedTiles() = runBlocking {
+    fun towerUsesTheVectorHeightOnceTheTileIsAvailable() = runBlocking {
         val vector = vectorTiles(mvtTile(mvtLayer("building", MvtFixtureFeature(MvtType.POLYGON,
             listOf(rectangle(2060, 2030, 2100, 2060)), mapOf("render_height" to 68), id = 123u))))
         val client = OverpassClient("test", transport = OverpassTransport { _, _, query ->
@@ -133,8 +135,6 @@ class MapPoiAreaRepositoryTest {
             else """{"elements":[]}"""
         })
         val repo = PoiAreaRepository(OsmTileRepository(temporary.root, client, vectorTiles = vector))
-        assertEquals(HeightSource.LEVELS, repo.poisAround(center).toList().last().single().heightSource)
-        vector.tile(key)
         val withTile = repo.poisAround(center).toList().last().single()
         assertEquals(HeightSource.VECTOR_TILE, withTile.heightSource)
         assertEquals(68.0, withTile.heightMeters!!, 1e-6)
@@ -148,7 +148,7 @@ class MapPoiAreaRepositoryTest {
             if (url == TILE_JSON_URL) {
                 """{"tiles":["https://example.invalid/{z}/{x}/{y}.pbf"]}""".encodeToByteArray()
             } else {
-                assertEquals("/14/${key.x}/${key.y}.pbf", url.path)
+                if (url.path != "/14/${key.x}/${key.y}.pbf") throw HttpStatusException(404)
                 bytes
             }
         },

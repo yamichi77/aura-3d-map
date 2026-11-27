@@ -20,7 +20,10 @@ internal class HoloAreaSource(
     private val syntheticDemo by lazy { SyntheticCity.generate(DemoDataset.TOKYO_CENTER, 1_000.0, seed = 77).first }
     private val demoAreas = LinkedHashMap<List<TileKey>, MapAreaSnapshot>(4, 0.75f, true)
 
-    fun observe(view: HoloViewState, demo: Boolean): Flow<MapAreaSnapshot> = flow {
+    fun observe(view: HoloViewState, demo: Boolean): Flow<MapAreaSnapshot> =
+        areas.withNearbyArticles(view.center, demo, observeTiles(view, demo))
+
+    private fun observeTiles(view: HoloViewState, demo: Boolean): Flow<MapAreaSnapshot> = flow {
         if (demo && !hasBundledDemo()) {
             emit(synthetic())
             return@flow

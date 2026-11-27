@@ -2,6 +2,7 @@ package io.github.yamichi77.aura3dmaps.data.mvt
 
 import io.github.yamichi77.aura3dmaps.data.model.AreaKind
 import io.github.yamichi77.aura3dmaps.data.model.PoiCategory
+import io.github.yamichi77.aura3dmaps.data.model.NearbyPoiCategory
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.RoadClass
 import io.github.yamichi77.aura3dmaps.geo.TileKey
@@ -66,14 +67,18 @@ class OpenMapTilesMapperTest {
     }
 
     @Test
-    fun keepsStationAndLandmarkPoiClassesAndDropsShopsFoodAndStops() {
+    fun mapsNamedVenueClassesAlongsideExistingSightsAndStations() {
         val keep = listOf("station", "place_of_worship", "museum", "gallery", "attraction", "memorial", "castle", "tower")
-        val drop = listOf("bus_stop", "tram_stop", "halt", "subway_entrance", "cafe", "restaurant", "shop", "park", "building")
-        val features = (keep + drop).map { kind ->
+        val venues = mapOf("cafe" to NearbyPoiCategory.FOOD, "shop" to NearbyPoiCategory.SHOP,
+            "lodging" to NearbyPoiCategory.LODGING, "hospital" to NearbyPoiCategory.PUBLIC)
+        val drop = listOf("bus_stop", "tram_stop", "halt", "subway_entrance", "park", "building")
+        val features = (keep + venues.keys + drop).map { kind ->
             mvtPoi(kind, 50, 50, mapOf("class" to kind, "subclass" to kind))
         }
         val fixture = mvtTile(mvtLayer("poi", *features.toTypedArray(), extent = 100))
-        assertEquals(keep, OpenMapTilesMapper.decode(key, fixture).pois.map { it.name })
+        val pois = OpenMapTilesMapper.decode(key, fixture).pois
+        assertEquals(keep + venues.keys, pois.map { it.name })
+        assertEquals(venues, pois.drop(keep.size).associate { it.name to it.nearbyCategory })
     }
 
     @Test

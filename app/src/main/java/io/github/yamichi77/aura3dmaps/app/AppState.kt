@@ -1,6 +1,7 @@
 package io.github.yamichi77.aura3dmaps.app
 
 import io.github.yamichi77.aura3dmaps.geo.LatLng
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
 import io.github.yamichi77.aura3dmaps.location.LocationSample
 import io.github.yamichi77.aura3dmaps.location.MotionState
 
@@ -23,6 +24,7 @@ data class AppState(
     val holoNoFix: Boolean = false,
     val floorOffsetMeters: Int = 0,
     val elevationStatus: String? = null,
+    val visiblePinGroups: Set<PinDisplayGroup> = PinDisplayGroup.all,
 ) {
     val position: LatLng? get() = location?.let { LatLng(it.latitude, it.longitude) }
     val accuracyMeters: Float? get() = location?.accuracyMeters

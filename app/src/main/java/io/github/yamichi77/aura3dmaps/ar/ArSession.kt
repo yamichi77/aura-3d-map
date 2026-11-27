@@ -14,6 +14,8 @@ import io.github.yamichi77.aura3dmaps.data.model.PinDetails
 import io.github.yamichi77.aura3dmaps.data.model.Poi
 import io.github.yamichi77.aura3dmaps.data.model.PoiSource
 import io.github.yamichi77.aura3dmaps.data.model.UserPin
+import io.github.yamichi77.aura3dmaps.data.pins.PinDisplayGroup
+import io.github.yamichi77.aura3dmaps.data.pins.isShownIn
 import io.github.yamichi77.aura3dmaps.diagnostics.DebugLaunchOptions
 import io.github.yamichi77.aura3dmaps.diorama.scene.toVec3
 import io.github.yamichi77.aura3dmaps.geo.GeoMath
@@ -60,6 +62,7 @@ internal data class ArUiState(
     val details: PinDetails? = null,
     val realSpaceOn: Boolean = false,
     val consentPending: Boolean = false,
+    val cluster: ArClusterList? = null,
 )
 
 /** Per Full Space owner. Scene and Compose callbacks use the main dispatcher. */
@@ -75,6 +78,7 @@ internal class ArSession(
     private val pipeline = container.arPipeline(debug.demoTokyo)
     private val selection = MutableStateFlow<Poi?>(null)
     private var card: ArCardPlacement? = null
+    private var cluster: ArClusterList? = null
     private var lastCardAction = 0L
     private var details: PinDetails? = null
     private val mutableUi = MutableStateFlow(ArUiState())
@@ -214,6 +218,7 @@ internal class ArSession(
                 inputs.catalog.filter { it.source != PoiSource.USER && it.source != PoiSource.IMPORT }
             } else inputs.catalog
             val pins = realSpacePins(inputs.mode, catalog, inputs.saved, inputs.enabled)
+                .filter { it.isShownIn(inputs.groups) }
             val feed = PinFeed(inputs, pins, pins.associateBy(Poi::id))
             if (debug.mode == "artest") logStage("receive", System.nanoTime() - started, " candidates=${pins.size}")
             feed
@@ -267,9 +272,11 @@ internal class ArSession(
         val eye = head?.perceptionPosition?.toVec3()
         val rotation = head?.perceptionRotation
         val all = catalog.all().value
-        val inputs = PinInputs(state.mode, all, saved, enabled)
+        val inputs = PinInputs(state.mode, all, saved, enabled, state.visiblePinGroups)
         if (!inputs.matches(pinInputs.value)) pinInputs.value = inputs
         val feed = pinFeed?.takeIf { it.inputs.mode == state.mode }
+        if (selection.value?.isShownIn(inputs.groups) == false ||
+            cluster?.members?.any { !it.poi.isShownIn(inputs.groups) } == true) close()
         val selected = selection.value?.let { pin -> feed?.byId?.get(pin.id) ?: pin }
         val selectedId = if (state.mode == AppMode.AR) selected?.id else app.holoController?.view?.value?.selectedPin?.id
         if (!state.hiddenForSpeed && position != null && eye != null && estimate != null) {
@@ -282,13 +289,15 @@ internal class ArSession(
         } else clearProjection()
 
         val frame = mutableProjection.value?.takeIf { it.input.mode == state.mode }
-        fun current(pins: List<ArPinPlacement>) = pins.mapNotNull {
-            if (feed?.byId?.containsKey(it.id) != true || estimate == null) null
+        fun available(pin: ArPinPlacement) =
+            feed?.byId?.containsKey(pin.id) == true && pin.poi.isShownIn(inputs.groups)
+        val placements = DeclutteredPins(frame?.pins?.visible.orEmpty().mapNotNull {
+            if (estimate == null || (if (it.clusterMembers.isEmpty()) !available(it) else
+                    !it.clusterMembers.all(::available))) null
             else if (it.uncertaintyDegrees.roundToInt() == estimate.uncertaintyDegrees.roundToInt() &&
                 (it.uncertaintyDegrees > 10) == (estimate.uncertaintyDegrees > 10)) it
             else it.copy(uncertaintyDegrees = estimate.uncertaintyDegrees)
-        }
-        val placements = DeclutteredPins(current(frame?.pins?.visible.orEmpty()), current(frame?.pins?.dots.orEmpty()))
+        })
         val forward = rotation?.let { Pose(rotation = it).transformVector(Vector3(0f, 0f, -1f)).toVec3() }
         val locked = if (forward != null && eye != null && !state.hiddenForSpeed && state.mode == AppMode.AR) {
             LockOn.select(placements.visible, eye, forward, presentation.value.lockedPinId)?.id
@@ -314,6 +323,7 @@ internal class ArSession(
                 else -> false
             },
             consentPending = state.mode == AppMode.AR && !debug.demoTokyo && !container.settings.hasVpsConsentAnswer,
+            cluster = cluster,
         )
     }
 
@@ -327,11 +337,27 @@ internal class ArSession(
     fun choose(id: String): Boolean {
         if (fast) return false
         val pin = presentation.value.visuals.visible.firstOrNull { it.placement.id == id }?.placement ?: return false
+        val groups = app.state.value.visiblePinGroups
+        if (!pin.poi.isShownIn(groups) || pin.clusterMembers.any { !it.poi.isShownIn(groups) }) return false
         if (currentMode == AppMode.HOLO) {
             app.holoController?.pick(pin.poi)
             return true
         }
         if (!canUseAr()) return false
+        if (pin.clusterMembers.isNotEmpty()) {
+            if (cluster?.id == pin.id) {
+                close()
+            } else {
+                val eye = latestTrackedHead()?.perceptionPosition?.toVec3() ?: return false
+                card = ArUiPlacement.card(eye, pin.position) ?: return false
+                selection.value = null
+                app.selectPin(null)
+                cluster = ArClusterList(pin.id, pin.clusterMembers)
+                touchCard()
+            }
+            refresh()
+            return true
+        }
         if (selection.value?.id == id) close() else return selectArPin(pin)
         refresh()
         return true
@@ -339,8 +365,9 @@ internal class ArSession(
 
     fun selectArPin(pin: ArPinPlacement): Boolean {
         val eye = latestTrackedHead()?.perceptionPosition?.toVec3() ?: return false
-        if (!canUseAr()) return false
+        if (!canUseAr() || !pin.poi.isShownIn(app.state.value.visiblePinGroups)) return false
         card = ArUiPlacement.card(eye, pin.position) ?: return false
+        cluster = null
         selection.value = pin.poi
         app.selectPin(pin.id)
         touchCard()
@@ -348,11 +375,16 @@ internal class ArSession(
         return true
     }
 
-    fun touchCard() { if (selection.value != null) lastCardAction = now() }
+    fun selectClusterMember(id: String) {
+        cluster?.member(id)?.let(::selectArPin)
+    }
+
+    fun touchCard() { if (card != null) lastCardAction = now() }
 
     fun close() {
-        if (selection.value == null) return
+        if (card == null) return
         selection.value = null
+        cluster = null
         card = null
         details = null
         if (app.state.value.mode == AppMode.AR) app.selectPin(null)
@@ -408,9 +440,10 @@ internal class ArSession(
         val catalog: List<Poi>,
         val saved: List<UserPin>,
         val enabled: Map<String, Poi>,
+        val groups: Set<PinDisplayGroup>,
     ) {
         fun matches(other: PinInputs?) = other != null && mode == other.mode && catalog === other.catalog &&
-            saved === other.saved && enabled === other.enabled
+            saved === other.saved && enabled === other.enabled && groups == other.groups
     }
 
     private data class PinFeed(

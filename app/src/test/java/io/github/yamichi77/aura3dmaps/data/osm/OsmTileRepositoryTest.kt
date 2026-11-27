@@ -65,6 +65,26 @@ class OsmTileRepositoryTest {
     }
 
     @Test
+    fun legacyPoiCacheWorksOfflineButAConnectionRefreshesTheExpandedQuery() = runBlocking {
+        val old = temporary.root.resolve(OsmTileKind.POI.path(tile))
+        old.parentFile!!.mkdirs()
+        old.outputStream().use { MapFeaturesCodec.writeGzip(OverpassParser.parsePois(empty), it) }
+        var online = false
+        val client = OverpassClient("test", transport = OverpassTransport { _, _, query ->
+            assertEquals(OverpassQueries.poiTile(tile), query)
+            fixture
+        })
+        val tiles = OsmTileRepository(temporary.root, client, isOnline = { online })
+        assertEquals(TileSource.CACHE, tiles.poiTile(tile).source)
+        online = true
+        val refreshed = tiles.poiTile(tile)
+        assertEquals(TileSource.NETWORK, refreshed.source)
+        assertTrue(refreshed.features.pois.isNotEmpty())
+        assertEquals(refreshed.features, tiles.poiTile(tile).features)
+        assertTrue(old.inputStream().use(MapFeaturesCodec::readGzip).pois.isEmpty())
+    }
+
+    @Test
     fun retries429Then502ThenReadTimeoutAndStopsAfterThirdRetry() = runBlocking {
         val clock = FakeClock()
         val endpoint = URL("https://example.invalid/interpreter")
