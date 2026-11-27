@@ -12,7 +12,7 @@
 
 ### 1. 北の向き（`heading/`）
 
-walk-info（`C:\Users\<ユーザー名>\Desktop\Projects\aura-walk-info`）から移植する（移植元をコメントに残す。テストも移植する）:
+[aura-walk-info](https://github.com/yamichi77/aura-walk-info)（ローカルでは `../aura-walk-info`）から移植する（移植元をコメントに残す。テストも移植する）:
 - `heading/HeadingEstimator.kt`（T29 の方式: 歩いている間の「GPS の進行方向 − 頭の yaw」を集めて北の向きと不確かさを出す）と、それが使う `HeadingAxes`・`NorthEstimate` など
 - `geospatial/VpsTracking.kt`（Geospatial。利用の同意、使えるかの問い合わせ、精度の判定）。同意は `AppSettings` に保存する（T1 で項目がある）
 

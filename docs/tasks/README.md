@@ -9,7 +9,7 @@
 - [AGENTS.md](../../AGENTS.md): 守るべきルール（必読）
 - [PLAN.md](../PLAN.md): 計画全体。§8（安全）は特に重要
 - [UI.md](../UI.md): 見た目の仕様
-- 参考アプリ `C:\Users\<ユーザー名>\Desktop\Projects\aura-walk-info`（同じ AURA 向けに実機で確かめたコード）。特に `docs/device-capabilities.md` と、指示書で名前を挙げたファイル。**移植するときは、移植元のファイル名をコメントで残す**
+- 参考アプリ [aura-walk-info](https://github.com/yamichi77/aura-walk-info)（同じ AURA 向けに実機で確かめたコード。ローカルではこのリポジトリと同じフォルダーの `../aura-walk-info`）。特に `docs/device-capabilities.md` と、指示書で名前を挙げたファイル。**移植するときは、移植元のファイル名をコメントで残す**
 
 ### やってはいけないこと
 

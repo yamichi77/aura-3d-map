@@ -26,12 +26,12 @@
 ## 1. 事前の準備（約2分）
 
 1. 装着してロックを解除する。AURA のクイック設定でトラベルモードをオフにする。Wi-Fi またはテザリングにつなぐ。初回の注意文は起動時の正面 1.5m・下 10° に出る。頭を少し動かしても同じ場所にあることを確認し、つまむか 15 秒待って閉じる。
-2. VPS を試す場合は、Google Cloud プロジェクトで ARCore API を有効にし、API キーの API 制限に ARCore API を足す。Android アプリの制限には、このアプリのパッケージ名とデバッグ証明書の SHA-1 を登録する。値は下表のとおり。新しい鍵でビルドする場合は、`./gradlew :app:signingReport` で `Variant: debug` の値を取得する。[Android Developers の設定手順](https://developer.android.com/develop/xr/jetpack-xr-sdk/arcore/geospatial/setup)・[Google Cloud の API キー制限](https://docs.cloud.google.com/docs/authentication/api-keys#android)
+2. VPS を試す場合は、Google Cloud プロジェクトで ARCore API を有効にし、API キーの API 制限に ARCore API を足す。Android アプリの制限には、下表のパッケージ名と、ビルドする PC のデバッグ証明書の SHA-1 を登録する。SHA-1 は PC ごとに異なるため、`./gradlew :app:signingReport` を実行して `Variant: debug` の `SHA1` を写す。[Android Developers の設定手順](https://developer.android.com/develop/xr/jetpack-xr-sdk/arcore/geospatial/setup)・[Google Cloud の API キー制限](https://docs.cloud.google.com/docs/authentication/api-keys#android)
 
    | 項目 | 値 |
    | --- | --- |
    | パッケージ名 | `io.github.yamichi77.aura3dmaps` |
-   | デバッグ証明書の SHA-1 | `<signingReport の debug の SHA1>` |
+   | デバッグ証明書の SHA-1 | `./gradlew :app:signingReport` の `Variant: debug` の `SHA1`（PC ごとに異なる） |
 
 3. VPS を試す場合は、ユーザー自身がルートの `local.properties` に `MAPS_API_KEY` を設定し、`bash scripts/device-check.sh --only build,install` で入れ直す。実際の場所の AR で、操作台の上に出る同意パネルを読み、`使う` を選ぶ。VPS を使わない場合は `使わない` を選び、§6 で歩行からの方位推定を試す。
 4. **判定と報告**はトラベルモードがオフで、通信が使え、注意文を閉じられること。準備で止まった場合は、設定項目名と `pm grant` または `Aura3d` の該当行を添える。

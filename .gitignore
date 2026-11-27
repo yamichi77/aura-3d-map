@@ -8,6 +8,14 @@ fieldlogs/
 *.iml
 .idea/
 .kotlin/
+.vscode/
+.fleet/
+
+# ビルド成果物・ログ・メモリダンプ（実機のログには位置が含まれることがある）
+*.apk
+*.aab
+*.hprof
+*.log
 
 # 秘密情報（API キー・署名鍵）: 絶対にコミットしない
 local.properties

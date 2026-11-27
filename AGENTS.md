@@ -10,7 +10,7 @@ XREAL AURA（Android XR の有線XRグラス）向けの 3D マップアプリ�
 - ユーザーとのやり取りは日本語で行う
 - オーケストレーターは Opus、実装は Sol（Codex CLI の `codex exec -m gpt-6.2-sol`）。指示書は `docs/tasks/`
 - 計画は [docs/PLAN.md](docs/PLAN.md) を正とする。見た目は [docs/UI.md](docs/UI.md) に従う
-- 参考にする既存アプリ: `C:\Users\<ユーザー名>\Desktop\Projects\aura-walk-info`（同じ端末向けの徒歩 HUD。実機で確かめた知見が `docs/device-capabilities.md` にある）。そこから移植したコードには、移植元のファイル名をコメントで残す
+- 参考にする既存アプリ: [aura-walk-info](https://github.com/yamichi77/aura-walk-info)（同じ端末向けの徒歩 HUD。ローカルではこのリポジトリと同じフォルダーに `../aura-walk-info` として置く。実機で確かめた知見が `docs/device-capabilities.md` にある）。そこから移植したコードには、移植元のファイル名をコメントで残す
 - **PLAN.md §8（安全）の数値とルールを変える場合は、ユーザーに確認してから変える**
 - ドキュメントに書かれていない挙動（回転の符号、入力イベントの種類、描画できるかなど）は推測で決めない。実機で確かめ、`docs/device-capabilities.md` に記録する
 

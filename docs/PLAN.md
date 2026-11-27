@@ -15,7 +15,7 @@ XREAL AURA（Android XR の有線XRグラス）で動く 3D マップ。2つの�
 
 ## 1. 前提（aura-walk-info の実機調査から引き継ぐ事実）
 
-aura-walk-info（`C:\Users\<ユーザー名>\Desktop\Projects\aura-walk-info`）の `docs/device-capabilities.md` で、同じ AURA で確かめたこと。
+[aura-walk-info](https://github.com/yamichi77/aura-walk-info) の `docs/device-capabilities.md` で、同じ AURA で確かめたこと。
 
 | 項目 | 事実 | このアプリへの影響 |
 |---|---|---|
